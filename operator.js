@@ -9,7 +9,7 @@
   let orders = [], actor, allowed = false, busy = false, loading = false, filter = 'all';
   let earningsTimer;
   const unreadOrders = new Set();
-  const expandedOrders = new Set();
+  let selectedOrderId = null;
   let knownOrders = null;
   function observeOrders(latest, apply = true) {
     if (!Array.isArray(latest)) throw Error('The server returned an invalid order list.');
@@ -198,13 +198,53 @@
       act(order, 'payment-review', { decision: choice.value, claimId: claim.claimId, receivedAmountPaise, receiptChecked: checked.checked, reason: reason.value.trim() });
     }); area.append(form); card.append(area);
   }
+  function orderCode(order) {
+    if (order.offlineNumber) return 'Counter #' + String(order.offlineNumber).padStart(3, '0');
+    if (order.collectionSlot) return 'Slot ' + order.collectionSlot.slot + ' / ' + String(order.collectionSlot.number).padStart(3, '0');
+    return '#' + order.id.slice(0, 8).toUpperCase();
+  }
+  function selectOrder(id, focus = false) {
+    selectedOrderId = id;
+    const order = orders.find(order => order.id === id);
+    if (order) acknowledge(order);
+    document.querySelectorAll('.queue-ticket').forEach(button => {
+      const selected = button.dataset.ticketId === id;
+      button.setAttribute('aria-pressed', String(selected));
+      if (selected) button.querySelector('.ticket-new')?.remove();
+    });
+    document.querySelectorAll('#order-detail .order-card').forEach(card => {
+      card.hidden = card.dataset.orderId !== id;
+      if (!card.hidden) { card.classList.remove('new-order'); card.querySelector('.new-order-badge')?.remove(); }
+    });
+    const opened = Boolean(id && order);
+    $('#counter-layout')?.classList.toggle('order-open', opened);
+    if ($('#detail-empty')) $('#detail-empty').hidden = opened;
+    if ($('#detail-toolbar')) $('#detail-toolbar').hidden = !opened;
+    if ($('#selected-code')) $('#selected-code').textContent = opened ? orderCode(order) : '';
+    if (focus && opened) {
+      if ($('#order-detail')) $('#order-detail').scrollTop = 0;
+      const title = document.querySelector('#order-detail .order-card:not([hidden]) h2');
+      title?.focus({preventScroll:true});
+      $('#order-detail')?.scrollIntoView?.({block:'start',behavior:'instant'});
+    }
+  }
   function render() {
     if (earningsPage) {
       renderEarnings();
       return;
     }
     renderEarnings();
-    const list = $('#operator-orders'); list.replaceChildren();
+    const root = $('#operator-orders'); root.replaceChildren();
+    const layout = node('div', undefined, 'counter-layout'); layout.id = 'counter-layout';
+    const list = node('section', undefined, 'queue-list'); list.id = 'queue-list'; list.setAttribute('aria-label', 'Order queue');
+    const detail = node('section', undefined, 'order-detail'); detail.id = 'order-detail'; detail.setAttribute('aria-label', 'Selected order');
+    const toolbar = node('div', undefined, 'detail-toolbar'); toolbar.id = 'detail-toolbar'; toolbar.hidden = true;
+    const back = node('button', '← All orders', 'secondary-action'); back.id = 'back-to-queue'; back.type = 'button';
+    back.onclick = () => { const previous=selectedOrderId; selectOrder(null); [...list.querySelectorAll('.queue-ticket')].find(b=>b.dataset.ticketId===previous)?.focus(); };
+    const selectedCode = node('strong'); selectedCode.id = 'selected-code'; toolbar.append(back, selectedCode);
+    const empty = node('div', undefined, 'detail-empty'); empty.id = 'detail-empty';
+    empty.append(node('h2', 'One order at a time.'), node('p', 'Choose an order to view its files, print settings and next action.'));
+    detail.append(toolbar, empty); layout.append(list, detail); root.append(layout);
     if ($('#queue-updates')) $('#queue-updates').hidden = true;
     const active = orders.filter(order => !['collected','cancelled'].includes(order.status));
     $('#count-active').textContent = active.length;
@@ -213,10 +253,11 @@
     const query = ($('#queue-search')?.value || '').trim().toLowerCase();
     const slot = $('#queue-slot')?.value, number = $('#queue-number')?.value, date = $('#queue-date')?.value;
     const selected = orders.filter(matchesFilter).filter(order => {
-      const text = [order.id,order.email,...(order.files||[]).map(f=>f.name)].join(' ').toLowerCase();
+      const text = [order.id,order.email,orderCode(order),order.collectionSlot?.date,order.paymentAppointment?.date,...(order.files||[]).map(f=>f.name),...(order.trendingPrints||[]).map(f=>f.title)].join(' ').toLowerCase();
       return (!query || text.includes(query)) && (!slot || Number(order.collectionSlot?.slot)===Number(slot)) && (!number || Number(order.offlineNumber||order.collectionSlot?.number)===Number(number)) && (!date || (order.collectionSlot?.date||order.paymentAppointment?.date||indiaDateKey(new Date(order.createdAt)))===date);
     });
     if ($('#queue-result-count')) $('#queue-result-count').textContent = selected.length + ' orders shown';
+    if (!selected.some(order=>order.id===selectedOrderId)) selectedOrderId=null;
     if (!selected.length) { list.append(node('div', allowed ? 'No orders in this queue.' : 'Operator access is required to view orders.', 'panel empty-orders')); return; }
     const queueGroup = order => waitingOffline(order) ? 3 : ({accepted:0,submitted:0,printing:1,ready:2}[order.status] ?? 4);
     selected.sort((a,b) => filter === 'history'
@@ -227,9 +268,25 @@
       const group = queueGroup(order);
       if (filter !== 'history' && group !== lastGroup) { list.append(node('h2', ['To print', 'Printing now', 'Ready to collect', 'Counter visits · awaiting payment', 'Other orders'][group], 'queue-heading')); lastGroup = group; }
 
+      const ticket = node('button', undefined, 'queue-ticket' + (order.priority ? ' ticket-priority' : '') + (order.status === 'ready' ? ' ticket-ready' : ''));
+      ticket.type = 'button'; ticket.dataset.ticketId = order.id; ticket.setAttribute('aria-pressed', String(selectedOrderId === order.id)); ticket.setAttribute('aria-controls', 'order-detail');
+      const ticketTop = node('span', undefined, 'ticket-top'); ticketTop.append(node('strong', orderCode(order), 'ticket-code'));
+      if (unreadOrders.has(order.id)) ticketTop.append(node('span', 'NEW', 'ticket-new'));
+      const ticketState = waitingOffline(order) ? 'Awaiting cash' : ({accepted:'To print',submitted:'Review order',printing:'Printing',ready:'Ready to collect',collected:'Collected',cancelled:'Cancelled'}[order.status] || order.status);
+      ticketTop.append(node('span', ticketState, 'ticket-state'));
+      const ticketStudent = node('span', order.email || 'Student order', 'ticket-student');
+      const count = (order.files || []).length + (order.trendingPrints || []).length;
+      const names = [...(order.files||[]).map(f=>f.name),...(order.trendingPrints||[]).map(f=>f.title)];
+      const description = node('span', names.length ? names[0] + (names.length>1 ? ' + '+(names.length-1)+' more' : '') : 'Order details', 'ticket-description');
+      const bottom = node('span', undefined, 'ticket-bottom');
+      const date = order.collectionSlot?.date || order.paymentAppointment?.date || (order.createdAt ? indiaDateKey(new Date(order.createdAt)) : '');
+      bottom.append(node('span', date + ' · ' + count + ' item' + (count===1?'':'s')),node('strong', Number.isInteger(order.quoteAmountPaise)?money(order.quoteAmountPaise):'Check total'));
+      if (order.priority) ticket.append(node('span','URGENT','ticket-urgent'));
+      ticket.append(ticketTop,ticketStudent,description,bottom);
+      ticket.addEventListener('click',()=>selectOrder(order.id,true)); list.append(ticket);
       const card = node('article', undefined, 'panel order-card' + (order.priority ? ' priority-order' : ''));
       if (order.priority) card.append(node('strong', 'URGENT · Priority order · ₹8 extra included', 'priority-badge'));
-      card.dataset.orderId = order.id;
+      card.dataset.orderId = order.id; card.hidden = selectedOrderId !== order.id;
       if (unreadOrders.has(order.id)) {
         card.classList.add('new-order');
         const seen = node('button', 'NEW ORDER · Mark seen', 'new-order-badge');
@@ -242,7 +299,7 @@
       }
       const labels = { accepted: 'New order', submitted: 'Older order', printing: 'Printing', ready: 'Ready to collect', collected: 'Collected', cancelled: 'Cancelled', unpaid: 'Unpaid', paid: 'Paid', declared_paid: 'Declared paid (student)', pending_verification: 'Payment to check', rejected: 'Payment not confirmed' };
       const top = node('div', undefined, 'order-card-top'); const heading = node('div');
-      const title = node('h2', '#' + order.id.slice(0, 8).toUpperCase()); title.title = order.id;
+      const title = node('h2', '#' + order.id.slice(0, 8).toUpperCase()); title.title = order.id; title.tabIndex = -1;
       heading.append(title, node('p', order.email)); top.append(heading, node('span', `${labels[order.status] || order.status} / ${labels[order.paymentStatus] || order.paymentStatus}`, 'status-pill')); card.append(top);
       if (order.collectionSlot) {
         const slot = order.collectionSlot;
@@ -250,12 +307,13 @@
         badge.append(node('strong', 'Slot ' + slot.slot + ' / No. ' + String(slot.number).padStart(3, '0')), node('span', slot.date + ' | ' + slot.startHour + ':00-' + slot.endHour + ':00 IST'));
         card.append(badge);
       }
+      card.append(node('p', count + ' item' + (count===1?'':'s') + ' · Total ' + (Number.isInteger(order.quoteAmountPaise)?money(order.quoteAmountPaise):'not available'), 'selected-order-total'));
+      if (order.notes) card.append(node('p', 'Student note: ' + order.notes, 'notice'));
+      const actionArea = node('section', undefined, 'order-next-action'); card.append(actionArea);
       (order.trendingPrints || []).forEach(item => card.append(node('p', `Use saved shop document: ${item.title} · ${money(item.pricePaise)}`, 'operator-file')));
-      const content = node('details', undefined, 'order-content');
+      const content = node('section', undefined, 'order-content');
       const fileCount = (order.files || []).length;
-      content.append(node('summary', `${fileCount} document${fileCount === 1 ? '' : 's'} · ${Number.isInteger(order.quoteAmountPaise) ? money(order.quoteAmountPaise) : 'Check total'} · View & print`));
-      content.open = expandedOrders.has(order.id);
-      content.addEventListener('toggle', () => { if (content.isConnected) { if(content.open) expandedOrders.add(order.id); else expandedOrders.delete(order.id); } });
+      content.append(node('h3', fileCount ? 'Documents to print' : 'Saved shop prints'));
       card.append(content);
       (order.files || []).forEach((file, index) => {
         const s = file.settings; const row = node('div', undefined, 'operator-file');
@@ -336,10 +394,9 @@
         content.append(row);
       });
       content.append(node('p', `Pickup: ${order.pickupTime ? new Date(order.pickupTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST' : 'When ready'}`, 'order-key-details'));
-      if (order.notes) card.append(node('p', 'Student note: ' + order.notes, 'notice'));
-      if (order.uid === actor.uid) { card.append(node('p', 'This is your student order. Another authorized operator must handle its payment and status.', 'notice')); list.append(card); return; }
-      if (['collected', 'cancelled'].includes(order.status)) { list.append(card); return; }
-      paymentReview(card, order);
+      if (order.uid === actor.uid) { card.append(node('p', 'This is your student order. Another authorized operator must handle its payment and status.', 'notice')); detail.append(card); return; }
+      if (['collected', 'cancelled'].includes(order.status)) { detail.append(card); return; }
+      paymentReview(actionArea, order);
       if ((order.paymentPreference === 'offline' || !declarationMode) && order.reviewStatus === 'approved' && order.paymentStatus === 'unpaid' && !order.providerOrderId && !['cancelled','collected'].includes(order.status)) {
         const cash = node('form', undefined, 'operator-action setting-grid'); const received = inputField(cash, 'Cash received at counter (Rs)', 'number'); received.step = '0.01'; received.required = true; received.min = '1';
         const noUpi = order.lockedAmountPaise ? checkField(cash, 'I checked the recipient account: no UPI transfer was received for this order.') : null;
@@ -349,18 +406,19 @@
           event.preventDefault();
           if (!checked.checked || (noUpi && !noUpi.checked) || (studentPresent && !studentPresent.checked)) { message('Confirm receipt, any required UPI check, and the student identification before saving cash payment.'); return; }
           act(order, 'cash', { amountPaise: Math.round(Number(received.value) * 100), receiptChecked: checked.checked, noUpiReceived: noUpi ? noUpi.checked : true, studentPresent: studentPresent ? studentPresent.checked : true });
-        }); card.append(cash);
+        }); actionArea.append(cash);
       }
       const next = { accepted: 'printing', printing: 'ready', ready: 'collected' }[order.status];
-      const pagesCheck = next === 'printing' && (order.files || []).some(file => file.pageCountSource === 'manual') ? checkField(card, 'I checked the student-entered page counts in the documents. If they differ, contact the student before printing.') : null;
-      const studentPresent = next === 'printing' && paid(order) && order.paymentPreference === 'offline' ? checkField(card, 'The student is present and I matched their offline identification number before printing.') : null;
-      if (next) { const button = node('button', { printing: 'Mark printing', ready: 'Mark ready to collect', collected: 'Confirm handed over' }[next], 'primary-action status-action'); button.disabled = (next === 'collected' && !['paid','declared_paid'].includes(order.paymentStatus)) || (next === 'printing' && !['paid','declared_paid'].includes(order.paymentStatus)); button.addEventListener('click', () => { if (pagesCheck && !pagesCheck.checked) { message('Check the page counts in the downloaded documents first.'); pagesCheck.focus(); return; } if (studentPresent && !studentPresent.checked) { message('Confirm the student is present and match their offline identification number before printing.'); studentPresent.focus(); return; } if (next === 'collected' && !window.confirm('Hand over this order now? Its uploaded documents will be deleted after collection.')) return; act(order, 'status', { status: next, pagesChecked: pagesCheck?.checked === true, studentPresent: studentPresent?.checked === true }); }); card.append(button); }
+      const pagesCheck = next === 'printing' && (order.files || []).some(file => file.pageCountSource === 'manual') ? checkField(actionArea, 'I checked the student-entered page counts in the documents. If they differ, contact the student before printing.') : null;
+      const studentPresent = next === 'printing' && paid(order) && order.paymentPreference === 'offline' ? checkField(actionArea, 'The student is present and I matched their offline identification number before printing.') : null;
+      if (next) { const button = node('button', { printing: 'Mark printing', ready: 'Mark ready to collect', collected: 'Confirm handed over' }[next], 'primary-action status-action'); button.disabled = (next === 'collected' && !['paid','declared_paid'].includes(order.paymentStatus)) || (next === 'printing' && !['paid','declared_paid'].includes(order.paymentStatus)); button.addEventListener('click', () => { if (pagesCheck && !pagesCheck.checked) { message('Check the page counts in the downloaded documents first.'); pagesCheck.focus(); return; } if (studentPresent && !studentPresent.checked) { message('Confirm the student is present and match their offline identification number before printing.'); studentPresent.focus(); return; } if (next === 'collected' && !window.confirm('Hand over this order now? Its uploaded documents will be deleted after collection.')) return; act(order, 'status', { status: next, pagesChecked: pagesCheck?.checked === true, studentPresent: studentPresent?.checked === true }); }); actionArea.append(button); }
       if (['submitted', 'accepted'].includes(order.status) && order.paymentStatus === 'unpaid' && !order.lockedAmountPaise && !order.providerOrderId) {
         const cancel = node('button', 'Cancel unprinted order', 'quiet');
-        cancel.addEventListener('click', () => { if (window.confirm('Cancel this unprinted order? The student will see it as cancelled.')) act(order, 'status', { status: 'cancelled' }); }); card.append(cancel);
+        cancel.addEventListener('click', () => { if (window.confirm('Cancel this unprinted order? The student will see it as cancelled.')) act(order, 'status', { status: 'cancelled' }); }); actionArea.append(cancel);
       }
-      list.append(card);
+      detail.append(card);
     });
+    selectOrder(selectedOrderId);
   }
   async function load(manual = false) {
     if (!allowed) return;

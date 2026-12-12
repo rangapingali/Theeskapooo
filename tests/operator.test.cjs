@@ -6,6 +6,51 @@ const { JSDOM } = require('jsdom');
 const root = path.resolve(__dirname, '..');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+test('counter desk opens one order at a time and preserves entered details when switching', async () => {
+  const dom = new JSDOM(fs.readFileSync(path.join(root,'operator.html'),'utf8'), {url:'http://localhost/operator.html',runScripts:'outside-only'});
+  const orders = [1,2].map(number => ({id:'cash-'+number,uid:'student-'+number,email:'student'+number+'@kitsw.ac.in',status:'accepted',paymentStatus:'unpaid',paymentPreference:'offline',offlineNumber:number,reviewStatus:'approved',quoteAmountPaise:500,files:[]}));
+  let actions=0;
+  dom.window.KitswAuth={current:async()=>({uid:'operator',email:'owner@example.test',emailVerified:true})};
+  dom.window.OrderService={me:async()=>({isOperator:true}),configuration:async()=>({paymentMode:'self_declared'}),shop:async()=>({acceptingOrders:true}),operatorOrders:async()=>({orders}),operatorAction:async()=>{actions++;}};
+  try {
+    dom.window.eval(fs.readFileSync(path.join(root,'operator.js'),'utf8')); await tick();
+    const d=dom.window.document, visible=()=>[...d.querySelectorAll('.order-card')].filter(card=>!card.hidden);
+    assert.equal(d.querySelectorAll('.queue-ticket').length,2);
+    assert.equal(d.querySelector('.queue-ticket form'),null);
+    assert.equal(visible().length,0);
+    d.querySelector('[data-ticket-id="cash-1"]').click();
+    assert.equal(visible().length,1); assert.equal(visible()[0].dataset.orderId,'cash-1');
+    assert.equal(d.querySelector('#selected-code').textContent,'Counter #001');
+    const amount=visible()[0].querySelector('input[type=number]'); amount.value='5'; amount.dispatchEvent(new dom.window.Event('input',{bubbles:true}));
+    d.querySelector('[data-ticket-id="cash-2"]').click();
+    assert.equal(visible().length,1); assert.equal(visible()[0].dataset.orderId,'cash-2');
+    d.querySelector('[data-ticket-id="cash-1"]').click();
+    assert.equal(visible()[0].querySelector('input[type=number]').value,'5');
+    assert.equal(d.querySelectorAll('.queue-ticket[aria-pressed=true]').length,1);
+    d.querySelector('#back-to-queue').click(); assert.equal(visible().length,0);
+    assert.equal(d.activeElement.dataset.ticketId,'cash-1');
+    assert.equal(actions,0,'Viewing orders never changes payment or printing status');
+  } finally {dom.window.close();}
+});
+
+test('counter desk preserves selected identity on refresh and closes it when filtered out', async () => {
+  const dom=new JSDOM(fs.readFileSync(path.join(root,'operator.html'),'utf8'),{url:'http://localhost/operator.html',runScripts:'outside-only'});
+  const order={id:'ready-one',uid:'student',email:'student@kitsw.ac.in',status:'ready',paymentStatus:'paid',quoteAmountPaise:500,files:[]};
+  dom.window.KitswAuth={current:async()=>({uid:'operator',email:'owner@example.test',emailVerified:true})};
+  dom.window.OrderService={me:async()=>({isOperator:true}),shop:async()=>({acceptingOrders:true}),operatorOrders:async()=>({orders:[order]})};
+  try {
+    dom.window.eval(fs.readFileSync(path.join(root,'operator.js'),'utf8')); await tick();
+    const d=dom.window.document;
+    d.querySelector('.queue-ticket').click(); d.querySelector('#operator-refresh').click(); await tick();
+    assert.equal(d.querySelector('.order-card:not([hidden])').dataset.orderId,'ready-one');
+    d.querySelector('[data-filter=accepted]').click();
+    assert.equal(d.querySelector('.order-card:not([hidden])'),null);
+    d.querySelector('[data-filter=all]').click();
+    assert.equal(d.querySelector('.order-card:not([hidden])'),null);
+    assert.equal(d.querySelector('.queue-ticket').getAttribute('aria-pressed'),'false');
+  } finally {dom.window.close();}
+});
+
 test('declaration mode removes recipient approval and allows declared-paid handover',async()=>{
   const dom=new JSDOM(fs.readFileSync(path.join(root,'operator.html'),'utf8'),{url:'http://localhost/operator.html',runScripts:'outside-only'});
   const order={id:'one',uid:'student',email:'student@kitsw.ac.in',status:'ready',paymentStatus:'declared_paid',files:[],quoteAmountPaise:500};
