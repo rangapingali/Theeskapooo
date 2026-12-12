@@ -59,36 +59,9 @@
   if (!host) return;
   const $ = s => host.querySelector(s);
   let item, signature='', timer, revision=0, sheet=0, loadedFile, pdf, bitmap, task, busy=false, pending=false;
-  let yaw=0, pitch=0;
-  function rotate() { $('.paper-object').style.transform=`rotateX(${pitch}deg) rotateY(${yaw}deg)`; }
-  const stage=$('.paper-stage'); let drag=null;
-  $('#paper-motion').onclick=()=>{
-    const paused=stage.classList.toggle('motion-paused');
-    $('#paper-motion').setAttribute('aria-pressed',String(paused));
-    $('#paper-motion').textContent=paused?'Resume motion':'Pause motion';
-    $('#paper-motion').setAttribute('aria-label',paused?'Resume automatic rotation':'Pause automatic rotation');
-  };
-  stage.addEventListener('pointerdown',e=>{
-    if(e.target.closest('button'))return;
-    drag={x:e.clientX,y:e.clientY,yaw,pitch};stage.setPointerCapture(e.pointerId);stage.classList.add('interacting');
-  });
-  stage.addEventListener('pointermove',e=>{
-    if(drag){yaw=drag.yaw+(e.clientX-drag.x)*.8;pitch=Math.max(-180,Math.min(180,drag.pitch-(e.clientY-drag.y)*.5));}
-    else if(e.pointerType==='mouse') {const r=stage.getBoundingClientRect();yaw=((e.clientX-r.left)/r.width-.5)*60;pitch=-((e.clientY-r.top)/r.height-.5)*25;}
-    rotate();
-  });
-  const endDrag=()=>{drag=null;stage.classList.remove('interacting');};
-  stage.addEventListener('pointerup',endDrag);stage.addEventListener('pointercancel',endDrag);
-  stage.addEventListener('keydown',e=>{
-    if(e.target!==stage)return;
-    if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home'].includes(e.key))return;
-    e.preventDefault();if(e.key==='Home'){yaw=pitch=0;}else if(e.key==='ArrowLeft')yaw-=15;else if(e.key==='ArrowRight')yaw+=15;else if(e.key==='ArrowUp')pitch-=15;else pitch+=15;rotate();
-  });
-  if(window.IntersectionObserver) new IntersectionObserver(entries=>stage.classList.toggle('offscreen',!entries[0].isIntersecting)).observe(stage);
-  document.addEventListener('visibilitychange',()=>stage.classList.toggle('tab-hidden',document.hidden));
   $('#paper-prev').onclick=()=>{sheet--;schedule();};
   $('#paper-next').onclick=()=>{sheet++;schedule();};
-  function schedule() { revision++; clearTimeout(timer); timer=setTimeout(render,180); }
+  function schedule() { revision++; clearTimeout(timer); $('#paper-prev').disabled=true;$('#paper-next').disabled=true;timer=setTimeout(render,180); }
   async function load(file) {
     if (file===loadedFile) return;
     await task?.destroy(); task=null; pdf=null; bitmap?.close(); bitmap=null; loadedFile=null;
@@ -125,6 +98,7 @@
     $('.paper-object').hidden=true;
     try {
       if(!item || item.counting || item.countError) {
+        $('#paper-file-name').textContent=item?.file.name || 'No document selected';$('#paper-settings').textContent='';
         if (!item) { await task?.destroy(); task=null; pdf=null; loadedFile=null; bitmap?.close(); bitmap=null; $('.paper-object').replaceChildren(); }
         $('#paper-status').textContent=item?.countError || 'Select a counted document to see its paper preview.'; return;
       }
@@ -134,13 +108,15 @@
       const front=document.createElement('canvas'),back=document.createElement('canvas');
       await face(front,p.front,s);await face(back,p.back,s);
       if(rev!==revision)return;
-      front.className='paper-face';back.className='paper-face paper-back';
-      $('.paper-object').replaceChildren(front,back);
-      $('.paper-object').style.aspectRatio=s.orientation==='landscape'?'297 / 210':'210 / 297';
-      $('.paper-object').style.width=s.orientation==='landscape'?'86%':'70%';
-      // The physical flip axis determines how the reverse appears after turning the sheet.
-      back.style.transform=s.duplexEdge==='top-bottom'?'rotateX(180deg)':'rotateY(180deg)';
+      front.className='paper-face';back.className='paper-face';
+      const surface=(canvas,label)=>{const figure=document.createElement('figure');const caption=document.createElement('figcaption');caption.textContent=label;figure.append(caption,canvas);return figure;};
+      const surfaces=[surface(front,'Front')];
+      if(s.sides==='double')surfaces.push(surface(back,p.back.length?'Back':'Back (blank)'));
+      $('.paper-object').replaceChildren(...surfaces);
+      $('.paper-object').classList.toggle('duplex-preview',s.sides==='double');
       $('.paper-object').hidden=false;
+      $('#paper-file-name').textContent=current.file.name;
+      $('#paper-settings').textContent=s.copies+' copies / '+s.layout+' per side / '+s.orientation+' / '+(s.colour==='bw'?'Black & white':'Colour')+(s.sides==='double'?' / Turn '+(s.duplexEdge==='top-bottom'?'top/bottom':'left/right'):'');
       $('#paper-status').textContent=`Sheet ${sheet+1} of ${p.total} · A4 · ${s.sides==='double'?'double-sided':'single-sided'}${!p.back.length?' · blank back':''}`;
       $('#paper-prev').disabled=sheet===0;$('#paper-next').disabled=sheet===p.total-1;
     } catch { $('#paper-status').textContent='Preview unavailable. Check the original using “Preview file”. Your settings are unchanged.'; }

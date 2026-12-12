@@ -1,3 +1,26 @@
+## Current shop workflow (12 December 2026)
+
+The shop normally prints using KYOCERA Print (B&W) or Canon PRINT (colour). No printer private key or THEESKAPOOO helper is required for this workflow. Existing automation controls remain under **Optional printer automation**; enable them only after a separate shop-device test.
+
+1. Find the order by collection code, offline ID, email or filename. Waiting, printing, ready and unpaid counter visits are grouped separately. Paid priority orders lead the waiting group.
+2. Open **View & print** on that order. On supported phones, select **Prepare for KYOCERA Print / Canon PRINT**, then **Choose the app** and select the installed app in the phone share menu. The browser cannot force a vendor app or fill its printer controls.
+3. On devices without file sharing, download the ready-to-print PDF and open it in the printer app. The PDF contains page selection, copies, copy order, orientation and page layout. In the printer app select A4, **1 copy, all pages, 1 page per side**, then match colour and duplex from the displayed instructions. Canon duplex requires manual paper turning. Pick the actual printer in that app.
+4. Mark printing, check the physical output, mark ready, then confirm handover after collection. For offline orders, record the full cash receipt and confirm the student is present before printing. Handover deletes ordinary uploaded files; it cannot be undone.
+
+The live 2D preview renders the selected PDF/PNG locally after setting changes. Front/back and sheet navigation follow the prepared PDF's page plan. It is a layout aid, not a guarantee of printer colour or annotation rendering.
+
+### Release verification and remaining operational work
+
+Run `npm ci`, `npm test`, `npm run build:web`, `npm audit --omit=dev`, `npm run backend:check`, and `node server/check-repo-secrets.cjs`. The backend check is read-only. Keep server credentials outside Git and use Render's environment/secret files. Staff access is assigned to verified configured staff identities; b25ai163 remains a student even if an old environment variable still lists it.
+
+Use /healthz for process liveness and /readyz for document-storage readiness. Storage is rechecked after startup; outages pause new orders and document transfers, while authenticated saved-order tracking and status changes remain available when Firebase is working. Cleanup retries run while the server is awake. Missing backend configuration keeps the public website open and fails order APIs closed.
+
+Before a public launch: verify stable hosting/storage availability, private database rules/bucket policies, rotate any previously exposed service-account key, enable account protection for project owners, perform a backup/restore drill, and complete a real Android share-to-printer test with both shop printers. Test peak concurrent traffic against a separate staging database; the current RTDB cross-record transactions and historical order queries still need capacity validation. Do not promise uninterrupted service or 2,000 simultaneous users based on unit tests.
+
+The payment checkbox remains a student declaration, never bank verification. Before gateway rollout, complete provider test payments, failed/pending payment cases, webhook retries, refunds and reconciliation. As of this audit, compatible updates removed high/critical production advisories, but six moderate transitive production advisories remain; review upstream fixes before broad release. Development-tool advisories are separate. This is a supervised-pilot release, not a security certification.
+
+---
+
 > Current storage setup: Supabase private storage replaces Firebase Storage. Follow [SUPABASE_SETUP.md](SUPABASE_SETUP.md). Firebase login and Singapore Realtime Database remain in use.
 
 ﻿# Student dashboard and order service
@@ -99,11 +122,11 @@ Test mode uses `testOrders`, `testPaymentOrders` and `testOrderQuotas`, inside t
 
 ## Shop dashboard update
 
-Hanish keeps student access and uses operator.html for the shop counter. Active orders, printing, ready-to-collect, payments and completed history have separate filters and larger controls. Handed-over orders leave the active queue, retaining payment/history records. Only paid orders can be handed over; self-approval remains blocked.
+The verified assigned shop/admin account uses operator.html. Hanish keeps normal student access. Active orders, printing, ready-to-collect, payments and completed history have separate filters and larger controls. Handed-over orders leave the active queue, retaining payment/history records. Only paid orders can be handed over; self-approval remains blocked.
 
 An authorized operator can pause or resume new orders. Student dashboards poll availability every 15 seconds; the server checks availability atomically when reserving an upload and when creating an order. Existing orders remain accessible and payable.
 
-Fixed rates confirmed by the team: every offered paper size costs Rs 5 per black-and-white printed side or Rs 10 per colour side. Copies, page range and pages-per-side determine the total; duplex changes sheets, not the price per printed side. Binding is unavailable until a rate is supplied. Manual quote entry is disabled; new orders start accepted with a server-calculated total. Students must accurately enter document page counts.
+Fixed rates confirmed by the team: every offered paper size costs Rs 5 per black-and-white printed side or Rs 10 per colour side. Copies, page range and pages-per-side determine the total; duplex changes sheets, not the price per printed side. Binding is unavailable until a rate is supplied. Manual quote entry is disabled; new orders start accepted with a server-calculated total. The current PDF/PNG workflow verifies page counts automatically.
 
 ## Collection codes and checkout
 

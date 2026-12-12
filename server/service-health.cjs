@@ -11,4 +11,19 @@ function storageDiagnostic(error) {
   if (['400', '404'].includes(code)) return 'Check that the Supabase project is active and the configured private bucket exists.';
   return 'Check Supabase project status, server storage configuration and network access.';
 }
-module.exports = { registerHealth, storageDiagnostic };
+// Called periodically, including after a successful startup. Never overlap checks.
+function readinessProbe({ check, changed, failed }) {
+  let pending = false;
+  return async () => {
+    if (pending) return;
+    pending = true;
+    try { await check(); changed(true); }
+    catch (error) { changed(false); failed(error); }
+    finally { pending = false; }
+  };
+}
+function availableWithoutStorage(method, path) {
+  if (method === 'GET') return ['/me','/orders','/operator/orders','/shop','/admin/overview','/admin/audit','/trending-prints'].includes(path);
+  return method === 'POST' && (['/shop','/admin/shop'].includes(path) || /^\/operator\/orders\/[a-f0-9-]{36}\/status$/.test(path));
+}
+module.exports = { registerHealth, storageDiagnostic, readinessProbe, availableWithoutStorage };

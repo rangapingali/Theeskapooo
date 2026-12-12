@@ -13,7 +13,7 @@ test('declaration mode removes recipient approval and allows declared-paid hando
   dom.window.KitswAuth={current:async()=>({uid:'operator',email:'operator@kitsw.ac.in',emailVerified:true})};
   dom.window.OrderService={me:async()=>({isOperator:true}),configuration:async()=>({paymentMode:'self_declared'}),shop:async()=>({acceptingOrders:true}),operatorOrders:async()=>({orders:[order]}),operatorAction:async(id,kind,body)=>{action=body.status;return{order:{...order,status:body.status}};}};
   try {
-    dom.window.eval(fs.readFileSync(path.join(root,'operator.js'),'utf8'));await tick();
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root,'operator.js'),'utf8'));await tick();
     const d=dom.window.document;
     assert.equal(d.querySelector('[data-filter=pending]').hidden,true);
     assert.equal(d.querySelector('#count-payments').closest('.panel').hidden,true);
@@ -30,7 +30,7 @@ test('same-account operator UI denies unassigned access without loading other st
   dom.window.KitswAuth = { current: async () => ({ uid: 'student1', email: 'student@kitsw.ac.in', emailVerified: true }) };
   dom.window.OrderService = { me: async () => ({ isOperator: false }), operatorOrders: async () => { calls++; return { orders: [] }; } };
   try {
-    dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8')); await tick();
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8')); await tick();
     assert.equal(calls, 0); assert.match(dom.window.document.querySelector('#operator-banner').textContent, /student account is active/);
     assert.equal(dom.window.document.querySelector('#header-student-link'),null);
   } finally { dom.window.close(); }
@@ -39,7 +39,7 @@ test('operator preview checks amount and labels simulated approval', async () =>
   const dom = new JSDOM(fs.readFileSync(path.join(root, 'operator.html'), 'utf8'), { url: 'http://localhost/operator.html?preview=1', runScripts: 'outside-only' });
   const $ = selector => dom.window.document.querySelector(selector);
   try {
-    dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8')); await tick();
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8')); await tick();
     const form = $('#operator-orders form'); const amount = form.querySelector('input[type=number]'); amount.value = '1';
     form.querySelector('input[type=checkbox]').checked = true;
     form.dispatchEvent(new dom.window.Event('submit', { cancelable: true })); await tick();
@@ -66,7 +66,7 @@ test('shop availability loads even when the order queue fails', async () => {
     setShop: async acceptingOrders => ({ acceptingOrders })
   };
   try {
-    dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8')); await tick();
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8')); await tick();
     const $ = selector => dom.window.document.querySelector(selector);
     assert.match($('#shop-status').textContent, /accepting orders/);
     assert.equal($('#shop-toggle').disabled, false);
@@ -83,7 +83,7 @@ test('shop actions show immediate saving feedback and reuse the confirmed order 
   dom.window.KitswAuth={current:async()=>({uid:'operator',email:'operator@kitsw.ac.in',emailVerified:true})};
   dom.window.OrderService={me:async()=>({isOperator:true}),shop:async()=>({acceptingOrders:true}),operatorOrders:async()=>{listCalls++;return{orders:[order]};},operatorAction:()=>new Promise(r=>finish=r)};
   try{
-    dom.window.eval(fs.readFileSync(path.join(root,'operator.js'),'utf8'));await tick();
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root,'operator.js'),'utf8'));await tick();
     const d=dom.window.document;assert.match(d.querySelector('#operator-orders').textContent,/URGENT/);
     [...d.querySelectorAll('#operator-orders button')].find(b=>b.textContent==='Mark ready to collect').click();
     assert.match(d.querySelector('#operator-feedback').textContent,/Saving/);
@@ -110,7 +110,7 @@ test('offline orders can record cash and status actions carry the required stude
     }
   };
   try {
-    dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8')); await tick();
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8')); await tick();
     assert.equal($('#operator-orders form').hidden, false);
     const form = $('#operator-orders form');
     form.querySelector('input[type=number]').value = '5';
@@ -148,7 +148,7 @@ test('completed history orders show most recently completed first', async () => 
   dom.window.KitswAuth = { current: async () => ({ uid: 'operator', email: 'operator@kitsw.ac.in', emailVerified: true }) };
   dom.window.OrderService = { me: async () => ({ isOperator: true }), shop: async () => ({ acceptingOrders: true }), operatorOrders: async () => ({ orders }) };
   try {
-    dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8'));
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8'));
     await tick();
     dom.window.document.querySelector('[data-filter=history]').click();
     const ids = [...dom.window.document.querySelectorAll('#operator-orders .order-card h2')].map(heading => heading.textContent);
@@ -181,7 +181,7 @@ test('daily earnings update before shop close, include paid declarations, and ex
     operatorOrders: async () => ({ orders: todayPaid })
   };
   try {
-    dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8'));
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8'));
     await tick();
     const $ = selector => dom.window.document.querySelector(selector);
     assert.equal($('#daily-earnings').hidden, false);
@@ -217,7 +217,7 @@ test('uncollected orders remain actionable after their hourly identification slo
   dom.window.KitswAuth = { current: async () => ({ uid: 'operator', email: 'operator@kitsw.ac.in', emailVerified: true }) };
   dom.window.OrderService = { me: async () => ({ isOperator: true }), shop: async () => ({ acceptingOrders: true }), operatorOrders: async () => ({ orders: [order('expired-slot', 16), order('active-slot', 18)] }) };
   try {
-    dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8'));
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8'));
     await tick();
     const d = dom.window.document;
     assert.equal(d.querySelector('#count-active').textContent, '2');
@@ -229,7 +229,7 @@ test('uncollected orders remain actionable after their hourly identification slo
   } finally { dom.window.close(); }
 });
 
-test('a newly arrived order is shown even when the selected status filter would hide it', async () => {
+test('new arrivals update counts without changing the operator selected filter', async () => {
   const dom = new JSDOM(fs.readFileSync(path.join(root, 'operator.html'), 'utf8'), { url: 'http://localhost/operator.html', runScripts: 'outside-only' });
   const orders = [
     { id: 'printing-existing', uid: 'student', email: 'student@example.com', status: 'printing', paymentStatus: 'paid', files: [], quoteAmountPaise: 500 }
@@ -241,7 +241,7 @@ test('a newly arrived order is shown even when the selected status filter would 
     operatorOrders: async () => ({ orders: [...orders] })
   };
   try {
-    dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8'));
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8'));
     await tick();
     const d = dom.window.document;
     d.querySelector('[data-filter=printing]').click();
@@ -252,9 +252,10 @@ test('a newly arrived order is shown even when the selected status filter would 
     await tick();
 
     assert.equal(d.querySelector('#count-active').textContent, '2');
+    assert.doesNotMatch(d.querySelector('#operator-orders').textContent, /#NEW-ORDE/);
+    assert.equal(d.querySelector('[data-filter=printing]').getAttribute('aria-pressed'), 'true');
+    d.querySelector('[data-filter=all]').click();
     assert.match(d.querySelector('#operator-orders').textContent, /#NEW-ORDE/);
-    assert.equal(d.querySelector('[data-filter=all]').getAttribute('aria-pressed'), 'true');
-    assert.equal(d.querySelector('[data-filter=printing]').getAttribute('aria-pressed'), 'false');
   } finally { dom.window.close(); }
 });
 
@@ -269,7 +270,7 @@ test('daily earnings remain visible before 5:30 PM IST', async () => {
   dom.window.KitswAuth = { current: async () => ({ uid: 'operator', email: 'operator@kitsw.ac.in', emailVerified: true }) };
   dom.window.OrderService = { me: async () => ({ isOperator: true }), shop: async () => ({ acceptingOrders: true }), operatorOrders: async () => ({ orders: [] }) };
   try {
-    dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8'));
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8'));
     await tick();
     assert.equal(dom.window.document.querySelector('#daily-earnings').hidden, false);
     assert.equal(dom.window.document.querySelector('#earnings-history').hidden, false);
@@ -298,7 +299,7 @@ test('paid priority wins, payment time breaks ties, offline visits stay separate
   dom.window.KitswAuth = {current:async()=>({uid:'operator',email:'operator@kitsw.ac.in',emailVerified:true})};
   dom.window.OrderService = {me:async()=>({isOperator:true}), shop:async()=>({acceptingOrders:true}), operatorOrders:async()=>{calls++; return calls === 1 ? {orders:data} : new Promise(resolve=>{finish=resolve});}};
   try {
-    dom.window.eval(fs.readFileSync(path.join(root,'operator.js'),'utf8')); await tick();
+    dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root,'operator.js'),'utf8')); await tick();
     const d=dom.window.document;
     assert.deepEqual([...d.querySelectorAll('[data-order-id]')].map(el=>el.dataset.orderId), ['urgent-first','urgent-later','normal-first','normal-later','cash-visit']);
     assert.match(d.querySelector('#operator-orders').textContent,/Counter visits/);
@@ -321,5 +322,5 @@ test('operator search combines collection slot and number without losing orders'
  const orders=[1,2].map(n=>({id:'order'+n,uid:'student',email:'student@kitsw.ac.in',status:'accepted',paymentStatus:'paid',files:[],quoteAmountPaise:500,collectionSlot:{slot:n,number:7,date:'2026-10-15',startHour:9,endHour:10}}));
  dom.window.KitswAuth={current:async()=>({uid:'operator',email:'operator@kitsw.ac.in',emailVerified:true})};
  dom.window.OrderService={me:async()=>({isOperator:true}),configuration:async()=>({paymentMode:'self_declared'}),shop:async()=>({acceptingOrders:true}),operatorOrders:async()=>({orders})};
- try{dom.window.eval(fs.readFileSync(path.join(root,'operator.js'),'utf8'));await tick();const d=dom.window.document;d.querySelector('#queue-slot').value='2';d.querySelector('#queue-number').value='7';d.querySelector('#queue-slot').dispatchEvent(new dom.window.Event('input'));assert.equal(d.querySelectorAll('.order-card').length,1);assert.equal(d.querySelector('.order-card').dataset.orderId,'order2');d.querySelector('#queue-clear').click();assert.equal(d.querySelectorAll('.order-card').length,2);}finally{dom.window.close();}
+ try{dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root,'operator.js'),'utf8'));await tick();const d=dom.window.document;d.querySelector('#queue-slot').value='2';d.querySelector('#queue-number').value='7';d.querySelector('#queue-slot').dispatchEvent(new dom.window.Event('input'));assert.equal(d.querySelectorAll('.order-card').length,1);assert.equal(d.querySelector('.order-card').dataset.orderId,'order2');d.querySelector('#queue-clear').click();assert.equal(d.querySelectorAll('.order-card').length,2);}finally{dom.window.close();}
 });

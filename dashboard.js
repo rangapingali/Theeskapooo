@@ -440,7 +440,7 @@
     try {
       if (!demo && user) {
         if (!config.ordersEnabled || config.backendUnavailable) { config = await window.OrderService.configuration(); configurePaymentMode(); updateSummary(); }
-        if (!config.ordersEnabled) throw Error('Orders are unavailable. Check the connection and try again.');
+        // New ordering may be paused while saved orders remain readable.
         const latest = (await window.OrderService.list()).orders;
         if (!Array.isArray(latest)) throw Error('Orders could not be loaded. Please retry.');
         orders = latest; window.OrderAlerts?.observe(user.uid, orders);

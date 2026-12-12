@@ -27,14 +27,14 @@ async function main() {
   const checks = [
     ['Singapore Realtime Database access', () => db.collection('orders').limit(1).get()],
     ['Supabase private storage access', () => createDocumentStorage().check()],
-    ...String(process.env.PRINT_OPERATOR_EMAILS || '').split(',').map(email => email.trim()).filter(Boolean).map(email => ['Verified operator account ' + email, async () => { const user = await getAuth(app).getUserByEmail(email); if (!user.emailVerified || user.disabled) throw { code: 'operator-not-verified-or-disabled' }; }])
+    ...[...new Set([process.env.PRINT_OPERATOR_EMAILS || '',process.env.PRINT_ADMIN_EMAILS || 'rangapingali@gmail.com'].join(',').split(',').map(email => email.trim().toLowerCase()).filter(email => email && !require('./access-roles.cjs').isRetiredOperator({email})))].map(email => ['Verified staff account ' + email, async () => { const user = await getAuth(app).getUserByEmail(email); if (!user.emailVerified || user.disabled) throw { code: 'operator-not-verified-or-disabled' }; }])
   ];
   for (const [label, check] of checks) {
     try { await check(); console.log('PASS:', label); }
     catch (error) {
       failed = true;
       const code = String(error.code || 'connection-or-permission-error');
-      const hint = label.startsWith('Firestore') && code === '5' ? 'Create the default Firestore database in Firebase Console.' : label.startsWith('Storage') && code === '404' ? 'Create the Firebase Storage bucket in Firebase Console.' : ['403','7'].includes(code) ? 'Check service-account permissions and, for Storage, project billing.' : code === 'auth/user-not-found' ? 'Register this college email in the app first.' : '';
+      const hint = label.startsWith('Supabase') ? require('./service-health.cjs').storageDiagnostic(error) : ['403','7'].includes(code) ? 'Check the server service-account permissions.' : code === 'auth/user-not-found' ? 'Create and verify this staff account from the staff sign-in page.' : '';
       console.log('NOT READY:', label, /^[a-z0-9/_-]+$/i.test(code) ? '(' + code + ')' : '(connection-or-permission-error)', hint);
     }
   }

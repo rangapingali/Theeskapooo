@@ -104,6 +104,8 @@ module.exports = function manualRoutes(app, deps) {
       const s = await tx.get(ref); if (!s.exists) throw fail(404, 'Order not found.');
       const order = s.data();
       if (order.uid === req.student.uid) throw fail(403, 'Ask another operator to handle your own order.');
+      // An interrupted response must not make a confirmed status update fail on retry.
+      if (req.body.status === order.status && ['printing','ready','collected','cancelled'].includes(order.status)) { updated = order; return; }
       if (req.body.status === 'printing' && order.paymentPreference === 'offline' && req.body.studentPresent !== true) throw fail(409,'Offline documents can only be printed while the student is present.');
       if (req.body.status === 'printing' && (order.files || []).some(file => file.pageCountSource === 'manual') && req.body.pagesChecked !== true) throw fail(409, 'Check the student-entered page counts before printing.');
       if (['printing','ready','collected'].includes(req.body.status)) require('./payment-security.cjs').requireVerifiedPrintPayment(order,paymentConfig.mode);
@@ -124,9 +126,13 @@ module.exports = function manualRoutes(app, deps) {
   app.get('/api/operator/orders/:id/files/:index', (req,res,next) => req.query.printPreview === '1' || req.query.prepared === '1' ? previewSlot(req,res,next) : next(), async (req, res) => {
     const s = await refFor(req.params.id).get(); if (!s.exists) throw fail(404, 'Order not found.');
     require('./payment-security.cjs').requireVerifiedPrintPayment(s.data(),paymentConfig.mode);
+    if (!['paid','declared_paid'].includes(s.data().paymentStatus)) throw fail(409, 'Payment is required before downloading documents for printing.');
     if (s.data().documentsDeleted || s.data().status === 'collected') throw fail(410, 'Documents are unavailable after the order is handed over.');
+    if (s.data().uid === req.student.uid) throw fail(403, 'Another operator must print your own order.');
+    if (!['accepted','printing','ready'].includes(s.data().status)) throw fail(409, 'Documents are available only for active orders.');
+    if (s.data().paymentPreference === 'offline' && s.data().status === 'accepted') throw fail(409, 'Confirm the student is present and mark printing first.');
     if (!/^\d+$/.test(req.params.index)) throw fail(404, 'Document not found.');
-    const file = s.data().files[Number(req.params.index)]; if (!file) throw fail(404, 'Document not found.');
+    const file = (s.data().files || [])[Number(req.params.index)]; if (!file) throw fail(404, 'Document not found.');
     if (req.query.prepared === '1') {
       const order = s.data();
       if (!['accepted','printing','ready'].includes(order.status) || !['paid','declared_paid'].includes(order.paymentStatus)) throw fail(409, 'Prepare printing only for an active paid order.');

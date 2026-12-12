@@ -61,6 +61,16 @@ test('manual API enforces ownership, operator approval, pending status, idempote
     const legacyPrinting = await post(`operator/orders/${legacyId}/status`, { status: 'printing' }, 'operator');
     assert.equal(legacyPrinting.status, 200);
     assert.equal(legacyPrinting.data.order.status, 'printing');
+    const auditCount = [...db.data.keys()].filter(key => key.includes('/audit/')).length;
+    assert.equal((await post(`operator/orders/${legacyId}/status`, { status: 'printing' }, 'operator')).status, 200);
+    assert.equal([...db.data.keys()].filter(key => key.includes('/audit/')).length, auditCount, 'retry must not duplicate audit events');
+    const blockedId = crypto.randomUUID();
+    for (const [extra, status] of [[{uid:'operator'},403], [{status:'cancelled'},409], [{paymentPreference:'offline'},409], [{paymentStatus:'unpaid'},409]]) {
+      db.data.set('orders/' + blockedId, {uid:'student1',status:'accepted',paymentStatus:'paid',paymentMethod:'cash',files:[{name:'private.pdf',path:'private/no-access.pdf'}],...extra});
+      for (const suffix of ['', '?prepared=1', '?printPreview=1']) {
+        assert.equal((await fetch(`${base}/api/operator/orders/${blockedId}/files/0${suffix}`, {headers:{'x-test-user':'operator'}})).status,status);
+      }
+    }
     const collectedId = crypto.randomUUID();
     db.data.set('orders/' + collectedId, { uid: 'student1', status: 'ready', paymentStatus: 'declared_paid', quoteAmountPaise: 6000, files: [{ path: 'private/handed-over.pdf' }] });
     db.data.set('uploadSessions/' + collectedId, { state: 'ordered', collection: 'orders', files: { one: { path: 'private/handed-over.pdf' } } });

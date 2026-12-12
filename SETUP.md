@@ -16,13 +16,13 @@ The UI and Firebase Authentication adapter are implemented, and the public web c
 6. Review the verification and password-reset email templates. The app uses Firebase's default hosted email action handler. Students follow the email link, return to the app, and select **I've verified my email**.
 7. Test with a college mailbox you control: register, receive verification, verify, refresh status, sign out, sign in, reset password, and sign in with the new password. Check incorrect-password and offline cases too.
 
-Authentication uses session persistence: Firebase manages the session token for this tab/session. App code never stores or logs passwords, and clears password inputs after submission and when switching screens.
+Authentication uses local persistence: Firebase restores the signed-in account after reopening the browser unless the user signs out, clears browser data, or the session is revoked. App code never stores or logs passwords, and clears password inputs after submission and when switching screens.
 
 ## Rollout for about 2,000 students
 
 The Spark plan currently lists 1,000 address-verification emails/day and 150 password-reset emails/day. Account creation is limited to 100 accounts/hour/IP. Spread onboarding over several days to allow retries, and monitor delivery. Firebase Authentication with Identity Platform on Spark additionally has a 3,000 daily-active-user limit. Recheck quotas before launch; do not enable billing without the project owner's decision.
 
-Document storage, downloads and database usage are separate services and costs. The student dashboard and backend are now implemented; see [DASHBOARD_SETUP.md](DASHBOARD_SETUP.md) for activation and the remaining cloud/payment setup. They have not been deployed or activated.
+Document storage, downloads and database usage are separate services and costs. The student dashboard and backend are now implemented; see [DASHBOARD_SETUP.md](DASHBOARD_SETUP.md) for activation and the remaining cloud/payment setup. Use the backend readiness check and deployed service health checks to confirm activation; local configuration is separate from Render configuration.
 
 ## Authorization before adding orders or documents
 

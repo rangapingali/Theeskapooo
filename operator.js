@@ -9,6 +9,7 @@
   let orders = [], actor, allowed = false, busy = false, loading = false, filter = 'all';
   let earningsTimer;
   const unreadOrders = new Set();
+  const expandedOrders = new Set();
   let knownOrders = null;
   function observeOrders(latest, apply = true) {
     if (!Array.isArray(latest)) throw Error('The server returned an invalid order list.');
@@ -38,7 +39,7 @@
     const completed = ['collected', 'cancelled'].includes(order.status);
     if (filter === 'history') return completed;
     if (completed) return false;
-    return filter === 'all' || (filter === 'pending' ? order.paymentStatus === 'pending_verification' : order.status === filter);
+    return filter === 'all' || (filter === 'offline' ? waitingOffline(order) : filter === 'pending' ? order.paymentStatus === 'pending_verification' : order.status === filter);
   }
   function setFilter(next) {
     filter = next;
@@ -49,8 +50,7 @@
     const newActiveOrders = latest.filter(order => !currentIds.has(order.id) && !['collected', 'cancelled'].includes(order.status));
     observeOrders(latest);
     if (newActiveOrders.some(order => !matchesFilter(order))) {
-      setFilter('all');
-      message('A new order arrived. Showing all active orders.');
+      message('A new order arrived. Choose Active orders to see the full queue.');
     }
   }
 
@@ -218,12 +218,14 @@
     });
     if ($('#queue-result-count')) $('#queue-result-count').textContent = selected.length + ' orders shown';
     if (!selected.length) { list.append(node('div', allowed ? 'No orders in this queue.' : 'Operator access is required to view orders.', 'panel empty-orders')); return; }
+    const queueGroup = order => waitingOffline(order) ? 3 : ({accepted:0,submitted:0,printing:1,ready:2}[order.status] ?? 4);
     selected.sort((a,b) => filter === 'history'
       ? (b.closedMs || Date.parse(b.createdAt) || 0) - (a.closedMs || Date.parse(a.createdAt) || 0)
-      : Number(waitingOffline(a)) - Number(waitingOffline(b)) || Number(paid(b)) - Number(paid(a)) || Number(b.priority === true) - Number(a.priority === true) || queueTime(a) - queueTime(b) || a.id.localeCompare(b.id));
-    let offlineHeading = false;
+      : queueGroup(a) - queueGroup(b) || Number(paid(b)) - Number(paid(a)) || Number(b.priority === true) - Number(a.priority === true) || queueTime(a) - queueTime(b) || a.id.localeCompare(b.id));
+    let lastGroup = -1;
     selected.forEach(order => {
-      if (filter !== 'history' && waitingOffline(order) && !offlineHeading) { list.append(node('h2', 'Counter visits · awaiting payment', 'queue-heading')); offlineHeading = true; }
+      const group = queueGroup(order);
+      if (filter !== 'history' && group !== lastGroup) { list.append(node('h2', ['To print', 'Printing now', 'Ready to collect', 'Counter visits · awaiting payment', 'Other orders'][group], 'queue-heading')); lastGroup = group; }
 
       const card = node('article', undefined, 'panel order-card' + (order.priority ? ' priority-order' : ''));
       if (order.priority) card.append(node('strong', 'URGENT · Priority order · ₹8 extra included', 'priority-badge'));
@@ -249,8 +251,14 @@
         card.append(badge);
       }
       (order.trendingPrints || []).forEach(item => card.append(node('p', `Use saved shop document: ${item.title} · ${money(item.pricePaise)}`, 'operator-file')));
+      const content = node('details', undefined, 'order-content');
+      const fileCount = (order.files || []).length;
+      content.append(node('summary', `${fileCount} document${fileCount === 1 ? '' : 's'} · ${Number.isInteger(order.quoteAmountPaise) ? money(order.quoteAmountPaise) : 'Check total'} · View & print`));
+      content.open = expandedOrders.has(order.id);
+      content.addEventListener('toggle', () => { if (content.isConnected) { if(content.open) expandedOrders.add(order.id); else expandedOrders.delete(order.id); } });
+      card.append(content);
       (order.files || []).forEach((file, index) => {
-        const s = file.settings; const row = node('p', undefined, 'operator-file');
+        const s = file.settings; const row = node('div', undefined, 'operator-file');
         row.append(node('strong', file.name));
         const specs = node('span', undefined, 'print-specs');
         const image = /\.(jpg|jpeg|png|webp|heic|heif|bmp|gif|tif|tiff)$/i.test(file.name);
@@ -260,13 +268,15 @@
         row.append(specs);
         row.append(node('strong', s.colour === 'colour' ? 'Canon G3770 · Canon PRINT · Colour' : 'KYOCERA Print · TASKalfa MZ3200i / 3212i · B&W', 'printer-destination'));
         const canPrepare = !preview && !order.documentsDeleted && ['accepted','printing','ready'].includes(order.status) && paid(order) && order.uid !== actor.uid && !(order.paymentPreference === 'offline' && order.status === 'accepted');
+        const automation = node('details', undefined, 'automation-options');
+        automation.append(node('summary', 'Optional printer automation'));
         if (/\.(pdf|png)$/i.test(file.name)) {
           const route = node('label','Printer for this document'); const select=node('select');
           const sideCount=printedSides(s,image);
           const threshold=largeJobThreshold();
           const choices=s.colour==='colour'?[['canon','Canon G3770 · Colour']]:[['kyocera-new','MZ3200i · Large jobs'],['kyocera-old','3212i · Small jobs']];
           choices.forEach(([value,label])=>{const option=node('option',label);option.value=value;select.append(option);});
-          select.value=s.colour==='colour'?'canon':sideCount>=threshold?'kyocera-new':'kyocera-old';route.append(select);row.append(route);
+          select.value=s.colour==='colour'?'canon':sideCount>=threshold?'kyocera-new':'kyocera-old';route.append(select);automation.append(route);
           const direct=node('button','Print with Android helper','primary-action');
           direct.disabled=preview||order.documentsDeleted||!paid(order)||order.uid===actor.uid||!['accepted','printing'].includes(order.status)||(s.colour==='colour'&&s.sides==='double');
           if(s.colour==='colour'&&s.sides==='double')direct.textContent='Colour duplex: use manual options below';
@@ -280,36 +290,39 @@
               launch='intent://print?id='+encodeURIComponent(job.id)+'&index='+job.index+'#Intent;scheme=theeskapooo;package=in.techtitans.printbridge;S.ticket='+encodeURIComponent(job.ticket)+';end';
               direct.textContent='Open helper & print';message('Printer selected. Open the installed helper to send this job. The helper checks every setting before submission.');
             }catch(error){message(error.message);}finally{direct.disabled=false;}
-          });row.append(direct);
+          });automation.append(direct);
         }
-        const manual=node('details',undefined,'manual-print-options');manual.append(node('summary','Manual printing / download options'));row.append(manual);
+        const manual=node('section',undefined,'manual-print-options');manual.append(node('h3','Print using the shop app'));row.append(manual);
+        const extra=node('details',undefined,'extra-file-options');extra.append(node('summary','Other file options'));
         if (/\.(pdf|png)$/i.test(file.name)) {
           const instruction = 'For prepared PDF: A4 · 1 copy · All pages · 1 page per side · ' + (s.orientation || 'portrait') + ' · ' + (s.sides === 'double' ? ((s.duplexEdge || 'left-right') === 'left-right' ? 'Duplex: binding left/right' : 'Duplex: binding top/bottom') : 'Single-sided') + (s.colour === 'colour' ? ' · Colour' : ' · B&W');
           manual.append(node('strong', instruction, 'prepared-print-settings'));
           if (s.colour === 'colour' && s.sides === 'double') row.append(node('span', 'Canon double-sided colour: turn paper over manually. Follow the Canon workflow and check both sides before marking ready.', 'manual-page-warning'));
-          const prepared = node('button', '↓ Prepared PDF (settings applied)', 'primary-action'); prepared.disabled = !canPrepare;
-          prepared.addEventListener('click', async () => { prepared.disabled = true; prepared.textContent = 'Preparing PDF…'; try { await api.download(order.id, index, 'prepared-print.pdf', true); message(instruction); } catch (error) { message(error.message); } finally { prepared.disabled = !canPrepare; prepared.textContent = '↓ Prepared PDF (settings applied)'; } });
+          const prepared = node('button', 'Download ready-to-print PDF', 'primary-action'); prepared.disabled = !canPrepare;
+          prepared.addEventListener('click', async () => { prepared.disabled = true; prepared.textContent = 'Preparing PDF…'; try { await api.download(order.id, index, 'prepared-print.pdf', true); message(instruction); } catch (error) { message(error.message); } finally { prepared.disabled = !canPrepare; prepared.textContent = 'Download ready-to-print PDF'; } });
           manual.append(prepared);
         }
         if (/\.(pdf|png)$/i.test(file.name) && navigator.share && navigator.canShare) {
-          const share = node('button', 'Prepare phone printing', 'primary-action document-share');
+          const appName = s.colour === 'colour' ? 'Canon PRINT' : 'KYOCERA Print';
+          const share = node('button', 'Prepare for ' + appName, 'primary-action document-share');
           let send = null;
           share.disabled = !canPrepare;
           if (share.disabled) share.title = 'Requires an active paid order. For offline orders, confirm the student is present and select Mark printing first.';
           share.addEventListener('click', async () => {
-            share.disabled = true;
+            share.disabled = true; editing = true;
             try {
-              if (!send) { send = await api.preparePrintShare(order.id, index, file.name); share.textContent = 'Open in print / PDF app →'; }
-              else { await send(); send = null; share.textContent = 'Prepare phone printing'; message('Prepared PDF shared. In the print app use A4, 1 copy, all pages, 1 page per side; match orientation, colour and duplex shown on this card. Copies and layout are already in the PDF.'); }
-            } catch (error) { send = null; share.textContent = 'Prepare phone printing'; if (error.name !== 'AbortError') message(error.message); }
-            finally { share.disabled = false; }
+              if (!send) { send = await api.preparePrintShare(order.id, index, file.name); share.textContent = 'Choose ' + appName + ' →'; }
+              else { await send(); send = null; share.textContent = 'Prepare for ' + appName; message('Prepared PDF shared. In the print app use A4, 1 copy, all pages, 1 page per side; match orientation, colour and duplex shown on this card. Copies and layout are already in the PDF.'); }
+            } catch (error) { send = null; share.textContent = 'Prepare for ' + appName; if (error.name !== 'AbortError') message(error.message); }
+            finally { share.disabled = !canPrepare; if (!send) editing = false; }
           });
-          manual.append(share);
+          manual.insertBefore(share, manual.querySelector('button'));
+          const pdfButton=manual.querySelector('button:not(.document-share)');if(pdfButton){pdfButton.className='secondary-action';extra.append(pdfButton);}
         }
         if (file.pageCountSource === 'manual') row.append(node('strong', 'Student-entered page count: ' + s.pages + ' — check the file before printing.', 'manual-page-warning'));
-        const download = node('button', preview ? 'Preview file unavailable' : '↓ Download document', 'primary-action document-download'); download.disabled = preview;
+        const download = node('button', preview ? 'Preview file unavailable' : '↓ Download document', 'secondary-action document-download'); download.disabled = !canPrepare;
         if (order.documentsDeleted || order.status === 'collected') { download.disabled = true; download.textContent = 'File deleted after collection'; }
-        download.addEventListener('click', async () => { download.disabled = true; download.textContent = 'Downloading…'; try { await api.download(order.id, index, file.name); acknowledge(order); card.classList.remove('new-order'); card.querySelector('.new-order-badge')?.remove(); } catch (error) { message(error.message); } finally { download.disabled = false; download.textContent = '↓ Download document'; } }); manual.append(download);
+        download.addEventListener('click', async () => { download.disabled = true; download.textContent = 'Downloading…'; try { await api.download(order.id, index, file.name); acknowledge(order); card.classList.remove('new-order'); card.querySelector('.new-order-badge')?.remove(); } catch (error) { message(error.message); } finally { download.disabled = !canPrepare; download.textContent = '↓ Download document'; } }); extra.append(download);
         if (/\.(pdf|png|jpe?g|webp)$/i.test(file.name)) {
           const print = node('button', 'Preview prepared PDF ↗', 'secondary-action document-print'); print.disabled = /\.(pdf|png)$/i.test(file.name) ? !canPrepare : preview || order.documentsDeleted || order.status === 'collected';
           print.addEventListener('click', async () => {
@@ -317,11 +330,12 @@
             try { await api.openForPrint(order.id, index, file.name); acknowledge(order); card.classList.remove('new-order'); card.querySelector('.new-order-badge')?.remove(); }
             catch (error) { message(error.message); }
             finally { print.disabled = false; print.textContent = 'Preview prepared PDF ↗'; }
-          }); manual.append(print);
+          }); extra.append(print);
         }
-        card.append(row);
+        row.append(extra, automation);
+        content.append(row);
       });
-      card.append(node('p', `Order total: ${Number.isInteger(order.quoteAmountPaise) ? money(order.quoteAmountPaise) : 'Legacy order - contact student'} | Pickup: ${order.pickupTime ? new Date(order.pickupTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST' : 'When ready'}`, 'order-key-details'));
+      content.append(node('p', `Pickup: ${order.pickupTime ? new Date(order.pickupTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST' : 'When ready'}`, 'order-key-details'));
       if (order.notes) card.append(node('p', 'Student note: ' + order.notes, 'notice'));
       if (order.uid === actor.uid) { card.append(node('p', 'This is your student order. Another authorized operator must handle its payment and status.', 'notice')); list.append(card); return; }
       if (['collected', 'cancelled'].includes(order.status)) { list.append(card); return; }
@@ -339,8 +353,8 @@
       }
       const next = { accepted: 'printing', printing: 'ready', ready: 'collected' }[order.status];
       const pagesCheck = next === 'printing' && (order.files || []).some(file => file.pageCountSource === 'manual') ? checkField(card, 'I checked the student-entered page counts in the documents. If they differ, contact the student before printing.') : null;
-      const studentPresent = next === 'printing' && order.paymentPreference === 'offline' ? checkField(card, 'The student is present and I matched their offline identification number before printing.') : null;
-      if (next) { const button = node('button', { printing: 'Mark printing', ready: 'Mark ready to collect', collected: 'Confirm handed over' }[next], 'secondary-action'); button.disabled = (next === 'collected' && !['paid','declared_paid'].includes(order.paymentStatus)) || (next === 'printing' && !['paid','declared_paid'].includes(order.paymentStatus)); button.addEventListener('click', () => { if (pagesCheck && !pagesCheck.checked) { message('Check the page counts in the downloaded documents first.'); pagesCheck.focus(); return; } if (studentPresent && !studentPresent.checked) { message('Confirm the student is present and match their offline identification number before printing.'); studentPresent.focus(); return; } act(order, 'status', { status: next, pagesChecked: pagesCheck?.checked === true, studentPresent: studentPresent?.checked === true }); }); card.append(button); }
+      const studentPresent = next === 'printing' && paid(order) && order.paymentPreference === 'offline' ? checkField(card, 'The student is present and I matched their offline identification number before printing.') : null;
+      if (next) { const button = node('button', { printing: 'Mark printing', ready: 'Mark ready to collect', collected: 'Confirm handed over' }[next], 'primary-action status-action'); button.disabled = (next === 'collected' && !['paid','declared_paid'].includes(order.paymentStatus)) || (next === 'printing' && !['paid','declared_paid'].includes(order.paymentStatus)); button.addEventListener('click', () => { if (pagesCheck && !pagesCheck.checked) { message('Check the page counts in the downloaded documents first.'); pagesCheck.focus(); return; } if (studentPresent && !studentPresent.checked) { message('Confirm the student is present and match their offline identification number before printing.'); studentPresent.focus(); return; } if (next === 'collected' && !window.confirm('Hand over this order now? Its uploaded documents will be deleted after collection.')) return; act(order, 'status', { status: next, pagesChecked: pagesCheck?.checked === true, studentPresent: studentPresent?.checked === true }); }); card.append(button); }
       if (['submitted', 'accepted'].includes(order.status) && order.paymentStatus === 'unpaid' && !order.lockedAmountPaise && !order.providerOrderId) {
         const cancel = node('button', 'Cancel unprinted order', 'quiet');
         cancel.addEventListener('click', () => { if (window.confirm('Cancel this unprinted order? The student will see it as cancelled.')) act(order, 'status', { status: 'cancelled' }); }); card.append(cancel);
@@ -431,7 +445,7 @@
   // Fetch new approvals without erasing a receipt review being edited.
   let editing = false, polling = false;
   $('#operator-orders')?.addEventListener('input', () => { editing = true; });
-  $('#operator-refresh').addEventListener('click', () => { editing = false; });
+  // Refresh explicitly discards an unfinished local entry; background polling preserves it.
   setInterval(async () => {
     if (preview || !allowed || busy || loading || polling || document.hidden) return;
     polling = true;

@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const {JSDOM}=require('jsdom');
-test('operator routing uses printed sides, allows override, and keeps manual controls collapsed',async()=>{
+test('operator routing uses printed sides, allows override, and keeps automation collapsed and manual printing visible',async()=>{
  const dom=new JSDOM(fs.readFileSync('operator.html','utf8'),{url:'https://example.test/operator.html',runScripts:'outside-only'}),w=dom.window;
  w.setInterval=()=>0;Object.defineProperty(w.navigator,'userAgent',{value:'Android'});
  const defaults=require('../print-core.js').defaults;
@@ -11,7 +11,7 @@ test('operator routing uses printed sides, allows override, and keeps manual con
  try{
   w.eval(fs.readFileSync('print-core.js','utf8'));w.eval(fs.readFileSync('operator.js','utf8'));await new Promise(r=>setImmediate(r));
   const cards=[...w.document.querySelectorAll('.operator-file')];assert.equal(cards[0].querySelector('select').value,'kyocera-new');assert.equal(cards[1].querySelector('select').value,'kyocera-old');assert.equal(cards[2].querySelector('select').value,'canon');
-  assert.equal(cards[0].querySelector('details').open,false);
+  assert.equal(cards[0].querySelector('.automation-options').open,false);assert.equal(cards[0].querySelector('.manual-print-options').tagName,'SECTION');
   const choice=cards[0].querySelector('select');choice.value='kyocera-old';choice.dispatchEvent(new w.Event('change'));
   [...cards[0].querySelectorAll('button')].find(b=>b.textContent==='Print with Android helper').click();await new Promise(r=>setImmediate(r));assert.deepEqual(submitted,{index:0,printer:'kyocera-old'});
   assert.ok([...cards[2].querySelectorAll('button')].some(b=>b.disabled&&b.textContent.includes('Colour duplex')));

@@ -24,9 +24,15 @@ const paymentConfig = paymentConfiguration(process.env);
 const paymentMode = paymentConfig.mode;
 const paymentsEnabled = paymentConfig.enabled;
 let db, bucket, adminAuth;
+let backendConfigured = false;
 if (ordersEnabled) {
+  try {
   initializeApp({ credential: applicationDefault(), projectId: process.env.FIREBASE_PROJECT_ID || 'theeskapooooo-a04b4', storageBucket: process.env.FIREBASE_STORAGE_BUCKET || 'theeskapooooo-a04b4.firebasestorage.app' });
   db = createStore({ credential: applicationDefault(), databaseURL: process.env.FIREBASE_DATABASE_URL || DATABASE_URL }); bucket = createDocumentStorage(); adminAuth = getAuth();
+  backendConfigured = true;
+  } catch {
+    console.error('Order backend configuration is incomplete. Check server Firebase credentials and private storage variables, then restart. Website remains available; orders are disabled.');
+  }
 }
 function failure(status, message) { return Object.assign(new Error(message), { httpStatus: status }); }
 app.use((req, res, next) => {
@@ -69,6 +75,7 @@ async function markPaid(ref, payment) {
 }
 // Raw bytes must be verified before parsing webhook JSON.
 app.post('/api/payment-webhook', express.raw({ type: 'application/json', limit: '256kb' }), async (req, res) => {
+  if (!backendConfigured) throw failure(503, 'Order backend unavailable. Retry webhook.');
   if (!paymentsEnabled || !['test','live'].includes(paymentMode)) throw failure(503, 'Gateway payments are not activated.');
   if (!Buffer.isBuffer(req.body) || !validSignature(req.body, req.get('x-razorpay-signature'), webhookSecret)) throw failure(401, 'Invalid webhook signature.');
   let event; try { event = JSON.parse(req.body.toString('utf8')); } catch { throw failure(400, 'Invalid webhook body.'); }
@@ -93,7 +100,8 @@ const counters = new Map();
 setInterval(() => { const now = Date.now(); for (const [key, value] of counters) if (value.until < now) counters.delete(key); }, 60000).unref();
 app.use('/api', async (req, res, next) => {
   if (!ordersEnabled) throw failure(503, 'Live orders are not activated. The app team must configure the server and document storage.');
-  if (!storageReady) throw failure(503, 'Document storage is reconnecting. Keep this page open and retry shortly.');
+  if (!backendConfigured) throw failure(503, 'The order backend needs configuration. Contact the app team.');
+  if (!storageReady && !require('./service-health.cjs').availableWithoutStorage(req.method, req.path)) throw failure(503, 'Document storage is reconnecting. Keep this page open and retry shortly.');
   const header = req.get('authorization') || '';
   if (!header.startsWith('Bearer ') || header.length > 8192) throw failure(401, 'Please sign in again.');
   let token; try { token = await adminAuth.verifyIdToken(header.slice(7), true); } catch { throw failure(401, 'Your session is invalid or expired. Please sign in again.'); }
@@ -181,16 +189,22 @@ if (require.main === module) {
     console.error(error.code === 'EADDRINUSE' ? 'This port already has a server.' : 'Server could not listen.');
     process.exit(error.code === 'EADDRINUSE' ? 78 : 1);
   });
-  if (ordersEnabled) {
-    let checking = false;
-    const connectStorage = async () => {
-      if (checking || storageReady) return;
-      checking = true;
-      try { await bucket.check(); storageReady = true; require('./document-cleanup.cjs').startCleanup({ db, bucket }); require('./offline-numbers.cjs').startOfflineExpiry(db); }
-      catch (error) { console.error('Document storage unavailable. ' + require('./service-health.cjs').storageDiagnostic(error) + ' Orders remain disabled; retrying in 30 seconds.'); }
-      finally { checking = false; }
-    };
-    connectStorage(); setInterval(connectStorage, 30000).unref();
+  if (ordersEnabled && backendConfigured) {
+    let maintenanceStarted = false;
+    const connectStorage = require('./service-health.cjs').readinessProbe({
+      check: () => bucket.check(),
+      changed: ready => {
+        storageReady = ready;
+        if (ready && !maintenanceStarted) {
+          maintenanceStarted = true;
+          require('./document-cleanup.cjs').startCleanup({ db, bucket });
+          require('./offline-numbers.cjs').startOfflineExpiry(db);
+        }
+      },
+      failed: error => console.error('Document storage unavailable. ' + require('./service-health.cjs').storageDiagnostic(error) + ' Orders remain disabled; retrying in 30 seconds.')
+    });
+    connectStorage(); const monitor = setInterval(connectStorage, 30000); monitor.unref();
+    server.on('close', () => clearInterval(monitor));
   }
 }
 module.exports = app;

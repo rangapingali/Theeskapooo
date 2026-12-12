@@ -3,7 +3,10 @@ const { createClient } = require('@supabase/supabase-js');
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 function createDocumentStorage(env = process.env, client) {
   if (!client && (!env.SUPABASE_URL || !env.SUPABASE_SECRET_KEY)) throw Object.assign(new Error('Save SUPABASE_URL and SUPABASE_SECRET_KEY in the server .env first.'), { code: 'supabase-not-configured' });
-  client ||= createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  client ||= createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: require('./bounded-fetch.cjs').boundedFetch }
+  });
   const name = env.SUPABASE_BUCKET || 'print-documents';
   const objects = client.storage.from(name);
   const unwrap = result => { if (result.error) throw Object.assign(new Error('Private document storage request failed.'), { code: String(result.error.statusCode || 'storage-error') }); return result.data; };

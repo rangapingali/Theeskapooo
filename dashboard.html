@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8"><link rel="icon" type="image/svg+xml" href="theeskapooo-icon.svg"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#214f3c"><link rel="manifest" href="manifest.webmanifest"><title>Student dashboard · THEESKAPOOO</title>
-  <link rel="stylesheet" href="styles.css?v=mobile-security-20261011"><link rel="stylesheet" href="dashboard.css?v=floating-paper-20261112">
+  <link rel="stylesheet" href="styles.css?v=mobile-security-20261011"><link rel="stylesheet" href="dashboard.css?v=manual-shop-20261212">
   <script src="pwa.js" defer></script>
   <script src="firebase-config.js" defer></script><script src="auth-service.js?v=roles-20261015" defer></script>
-  <script src="document-pages.js?v=floating-paper-20261112" defer></script><script src="print-core.js?v=shop-prepared-20261014" defer></script><script src="order-service.js?v=shop-printers-20261016" defer></script><script src="order-alerts.js?v=flow-20261011" defer></script><script src="paper-preview.js?v=floating-paper-20261112" defer></script><script src="dashboard.js?v=floating-paper-20261112" defer></script>
+  <script src="document-pages.js?v=manual-shop-20261212" defer></script><script src="print-core.js?v=shop-prepared-20261014" defer></script><script src="order-service.js?v=shop-printers-20261016" defer></script><script src="order-alerts.js?v=flow-20261011" defer></script><script src="paper-preview.js?v=manual-shop-20261212" defer></script><script src="dashboard.js?v=manual-shop-20261212" defer></script>
 </head>
 <body class="dashboard">
   <aside class="sidebar">
@@ -35,7 +35,7 @@
             <div id="settings-empty" class="empty-settings">Add a document in step 1 to choose its print settings.</div>
             <fieldset id="settings-fields" disabled><legend class="sr-only">Print settings for selected file</legend>
               <div class="selected-file"><span>EDITING</span><strong id="selected-name">No file selected</strong><button type="button" id="preview-file" class="quiet">Preview file ↗</button></div>
-              <a class="paper-jump quiet" href="#paper-preview">See 3D paper preview</a><div class="setting-grid">
+              <a class="paper-jump quiet" href="#paper-preview">See print preview</a><div class="setting-grid">
                 <label>Copies<input id="copies" type="number" value="1" min="1" max="500" step="1"></label>
                 <label>Document pages<input readonly aria-describedby="page-source" id="pages" type="number" value="1" min="1" max="10000" step="1"><small id="page-source">Counted automatically where supported.</small></label>
                 <label>Print colour<select id="colour"><option value="bw">Black &amp; white</option><option value="colour">Full colour</option></select></label>
@@ -50,15 +50,16 @@
               </div><button type="button" id="apply-all" class="quiet">Apply these settings to all files</button><p class="microcopy">Page counts and ranges stay individual to each file.</p>
             </fieldset>
           </section>
-          <section class="panel" data-step-panel="2" hidden><div class="panel-heading"><span class="step-number">03</span><div><h2>Pickup &amp; payment</h2></div></div>
+          <section class="panel" id="pickup-panel" data-step-panel="2" hidden><div class="panel-heading"><span class="step-number">03</span><div><h2>Pickup &amp; payment</h2></div></div>
             <div class="setting-grid"><label>Collection point<select id="shop"><option value="campus">THEESKAPOOO - KITSW</option></select></label><label>Pickup preference<select id="pickup"><option value="when-ready">When ready</option><option value="later">Choose a time</option></select></label><label id="pickup-time-label" class="wide-field" hidden>Preferred pickup time<input id="pickup-time" type="datetime-local"><small>Requested time; availability varies.</small></label><label class="wide-field">Instructions for the shop <span class="optional">(optional)</span><textarea id="notes" rows="3" maxlength="500" placeholder="For example: keep each document separate."></textarea></label></div>
             <label class="priority-choice"><input type="checkbox" id="urgent-order"><span><strong>Need it urgently? Add priority · +₹8</strong><small>First in the paid waiting queue. Printing already started is not interrupted.</small></span></label><p id="checkout-note" class="notice" hidden>Next: pay by UPI, tick the confirmation and select Done to place your order.</p><fieldset class="payment-options"><legend>How would you like to pay?</legend><label class="payment-choice"><input type="radio" name="payment" value="online" checked><span><strong>Pay online</strong><small>Pay by UPI and confirm before ordering.</small></span></label><label class="payment-choice"><input type="radio" name="payment" value="offline"><span><strong>Pay at the shop</strong><small>Choose a visit time. Printing starts while you are present.</small></span></label></fieldset><div id="offline-appointment" class="notice" hidden><strong>Choose when you will visit to pay</strong><div class="setting-grid"><label>Payment date<input id="payment-date" type="date"></label><label>Payment time (IST)<input id="payment-time" type="time" min="09:00" max="16:30" step="60"></label></div><p>Pay within 1 hour or the unpaid order is cancelled. Latest appointment: 4:30 PM (5:30 PM grace). Queue starts after payment. Show your offline ID.</p></div>
             <p class="microcopy">Shop hours (IST): 9:00 AM–5:30 PM; exam days 8:30 AM–5:30 PM.</p><p class="microcopy">Never enter your UPI PIN here. UPI app support varies by device.</p>
           </section>
         </div>
-        <aside id="paper-preview" class="panel" data-step-panel="2" hidden aria-label="Interactive paper preview">
-          <h2>Your paper, in 3D</h2><a class="paper-jump quiet" href="#settings-panel">Back to print settings</a><p>Your document, floating in view. Explore both sides.</p>
-          <div class="paper-stage" tabindex="0" role="group" aria-label="Rotatable paper preview. Drag to rotate. Arrow keys rotate; Home resets."><button id="paper-motion" type="button" class="paper-motion" aria-pressed="false" aria-label="Pause automatic rotation">Pause motion</button><div class="paper-orbit"><div class="paper-object" hidden></div></div><span class="paper-gesture">Move to explore / Drag to turn</span></div>
+        <aside id="paper-preview" class="panel paper-preview" data-step-panel="2" hidden aria-label="Live print preview">
+          <div class="preview-heading"><div><p class="eyebrow">LIVE PREVIEW</p><h2>Check your print</h2></div><a class="quiet" href="#settings-panel">Edit settings</a></div>
+          <p id="paper-file-name" class="preview-file-name">No document selected</p><p id="paper-settings" class="preview-settings"></p>
+          <div class="paper-stage"><div class="paper-object" hidden></div></div>
           <p id="paper-status" role="status">Choose a document to preview.</p>
           <div class="paper-controls"><button id="paper-prev" type="button" class="secondary-action">Previous sheet</button><button id="paper-next" type="button" class="secondary-action">Next sheet</button></div>
           <p class="paper-note">Layout preview, not a printer proof. Colour and margins can vary. Check the original for forms or annotations. Preview stays on your device.</p>
