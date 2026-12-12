@@ -15,7 +15,7 @@ function createMultiShop({db,bucket,paymentConfig,env,createShopStore}) {
   if(id==='kitsw')return next();
   if(!db)throw scope.fail(503,'Shop registration service is reconnecting.');
   const profile=(await db.collection('shops').doc(id).get()).data();
-  if(!profile||!['active','suspended'].includes(profile.status))throw scope.fail(404,'This shop is not available yet. Ask the owner for an approved shop link.');
+  if(!profile||profile.id!==id||!['active','suspended'].includes(profile.status))throw scope.fail(404,'This shop is not available yet. Ask the owner for an approved shop link.');
   if(/^\/api\/(mobile-print|operator\/orders\/[^/]+\/mobile-print)/.test(path))throw scope.fail(409,'Use the shop printer app for this shop. Direct printer automation is not configured.');
   if(profile.status!=='active'&&req.method==='POST'&&/^\/api\/(uploads|payment-drafts|orders$|trending-prints)/.test(path))throw scope.fail(403,'This shop is paused by the administrator. Existing orders remain available.');
   if(profile.status!=='active'&&req.method==='POST'&&/^\/api\/orders\/[^/]+\/(manual-instructions|manual-payment|declare-payment|checkout|verify-payment)$/.test(path))throw scope.fail(403,'Online payments are paused for this shop. Contact the shop about an existing order.');

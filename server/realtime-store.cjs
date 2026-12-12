@@ -35,6 +35,8 @@ function createStore({ credential, databaseURL = DATABASE_URL, fetchImpl = fetch
     let changed = false;
     return {
       get: async ref => snapshot(ref, locate(root, ref)),
+      // Read from the same ETag snapshot as the subsequent approval write.
+      list: name => Object.values(root[key(name)] || {}).filter(Boolean),
       create(ref, value) { if (locate(root, ref) != null) throw Object.assign(new Error('Record already exists'), { httpStatus: 409 }); write(root, ref, value); changed = true; },
       set(ref, value) { write(root, ref, value); changed = true; },
       update(ref, value) { const old = locate(root, ref); if (old == null) throw Object.assign(new Error('Record not found'), { httpStatus: 404 }); write(root, ref, { ...old, ...value }); changed = true; },
@@ -81,6 +83,7 @@ function createStore({ credential, databaseURL = DATABASE_URL, fetchImpl = fetch
         const root = scope ? {} : value || {};
         if (scope && value != null) write(root, scopeRef, value);
         const tx = transaction(root);
+        if (scope) delete tx.list;
         if (scope) for (const method of ['get','set','create','update']) {
           const operation = tx[method];
           tx[method] = (ref, ...args) => {

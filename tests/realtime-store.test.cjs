@@ -72,3 +72,10 @@ test('Realtime queries filter owners, sort dates and limit results; batch commit
   assert.deepEqual((await orders.where('uid', '==', 'one').orderBy('createdAt', 'desc').limit(1).get()).docs.map(s => s.id), ['c']);
   assert.throws(() => orders.doc('../escape'));
 });
+
+test('registry checks share the same snapshot as approval writes',async()=>{
+  const {db}=fixture(),ref=db.collection('shops').doc('alpha');
+  await db.runTransaction(tx=>tx.set(ref,{id:'alpha',status:'pending'}));
+  await db.runTransaction(tx=>assert.deepEqual(tx.list('shops'),[{id:'alpha',status:'pending'}]));
+  await db.runTransaction(tx=>assert.equal(tx.list,undefined),ref);
+});

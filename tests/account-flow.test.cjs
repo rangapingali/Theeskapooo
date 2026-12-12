@@ -19,11 +19,11 @@ test('shop account routing separates registration, approval and QR screens',asyn
  const cases=[
   {shops:[],href:'shop-register.html'},
   {shops:[{status:'pending',name:'Pending Shop'}],href:'shop-status.html'},
-  {shops:[{status:'active',name:'Active Shop'}],href:'shop-home.html'}
+  {shops:[{status:'active',name:'Active Shop',id:'active-shop'}],href:'shop-home.html'}
  ];
  for(const item of cases){
   const {dom,w}=accountPage('shop-login','shop',{email:'owner@example.test',emailVerified:true},()=>({shops:item.shops}));
-  try{w.eval(fs.readFileSync('account-auth.js','utf8'));await tick();assert.equal(w.document.getElementById('continue-account').getAttribute('href'),item.href);}finally{dom.window.close();}
+  try{w.eval(fs.readFileSync('account-auth.js','utf8'));await tick();assert.equal(w.document.getElementById('continue-account').getAttribute('href'),item.href);if(item.href==='shop-home.html')assert.equal(w.document.querySelector('#owner-desks a').getAttribute('href'),'operator.html?shop=active-shop');}finally{dom.window.close();}
  }
 });
 
@@ -77,5 +77,17 @@ test('shop and KITSW account pages allow general emails while administrator logi
  await assert.rejects(kitsw.window.KitswAuth.login('owner@example.test','x'),{code:'app/not-configured'});
  const admin={window:{KITSW_FIREBASE_CONFIG:{},location:{pathname:'/admin-login.html'}}};
  vm.runInNewContext(fs.readFileSync('auth-service.js','utf8'),admin);
- await assert.rejects(admin.window.KitswAuth.login('owner@example.test','x'),{code:'app/college-email'});
+ await assert.rejects(admin.window.KitswAuth.login('owner@example.test','x'),{code:'app/not-configured'});
+});
+
+test('a shop account gets no admin destination', async()=>{
+ const {w}=accountPage('admin-login','admin',{email:'owner@example.test',emailVerified:true},()=>({isAdmin:false}));
+ try{w.eval(fs.readFileSync('account-auth.js','utf8'));await tick();assert.ok(w.document.querySelector('#continue-account').hidden);assert.equal(w.document.querySelector('#account-logout').hidden,false);}finally{w.close();}
+});
+test('Render serves account pages and keeps old scripts and private assets unavailable', async()=>{
+ process.env.KITSW_ENABLE_ORDERS='false';const server=require('../server/index.cjs').listen(0,'127.0.0.1');
+ await new Promise(r=>server.once('listening',r));const get=file=>fetch('http://127.0.0.1:'+server.address().port+'/'+file);
+ try{for(const file of require('../server/public-files.cjs').filter(f=>/account|shop-|admin|kitsw-login|staff/.test(f)))assert.equal((await get(file)).status,200,file);
+ for(const file of ['staff.js','shop-portal.js','.env','server/index.cjs'])assert.equal((await get(file)).status,404,file);
+ }finally{server.close();}
 });

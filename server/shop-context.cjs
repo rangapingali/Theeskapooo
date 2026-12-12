@@ -10,7 +10,10 @@ function shopId(value) {
 }
 function operator(token) {
   if (!external()) return null;
-  return token?.email_verified === true && (token.uid === current().profile.ownerUid || require('./access-roles.cjs').isAdmin(token));
+  const owner=current().profile;
+  return token?.email_verified === true && !!token.uid && token.uid === owner.ownerUid &&
+    !!owner.ownerEmail && owner.ownerEmail.toLowerCase()===token.email?.toLowerCase() &&
+    !require('./access-roles.cjs').isStaff(token) && !/@kitsw\.ac\.in$/i.test(token.email);
 }
 function scopedStorage(bucket,id) {
   if (id==='kitsw') return bucket;

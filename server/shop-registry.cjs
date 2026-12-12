@@ -15,51 +15,74 @@ function validate(body) {
 }
 function minutes(t){const [h,m]=t.split(':').map(Number);return h*60+m;}
 function publicProfile(p){return {id:p.id,name:p.name,address:p.address,city:p.city,state:p.state,pincode:p.pincode,phone:p.phone,open:p.open,close:p.close,closedDays:p.closedDays||[],rates:p.rates,status:p.status,version:p.version||1};}
-function registerRegistry(app,{db}) {
- app.get('/api/my-shops',async(req,res)=>{const rows=await db.collection('shops').where('ownerUid','==',req.student.uid).get();res.json({shops:rows.docs.map(d=>d.data()),isAdmin:isAdmin(req.student)});});
+function ownerView(p) {
+ const basic={id:p.id,name:p.name,status:p.status};
+ if(p.status!=='rejected')return basic;
+ return {...publicProfile(p),ownerName:p.ownerName,upiId:p.upiId,payeeName:p.payeeName,reviewNote:p.reviewNote||''};
+}
+function requireOwnerAccount(token,env) {
+ if(!token?.email_verified||!token.uid||!token.email||token.guest||require('./access-roles.cjs').isStaff(token,env)||/@kitsw\.ac\.in$/i.test(token.email))
+  throw fail(403,'Use a separate verified shop email. Log out of your campus or admin account first.');
+}
+function checkRecipient(tx,shop,env){
+ const id=shop.upiId.trim().toLowerCase();
+ const conflict=tx.list('shops').some(other=>other.id!==shop.id&&['active','suspended'].includes(other.status)&&other.upiId?.trim().toLowerCase()===id);
+ if(conflict||id===env.MERCHANT_UPI_REFERENCE?.trim().toLowerCase())throw fail(409,'This UPI ID is assigned to another shop. Request a different recipient before approval.');
+}
+function registerRegistry(app,{db,env=process.env}) {
+ app.get('/api/my-shops',async(req,res)=>{
+  requireOwnerAccount(req.student,env);
+  const rows=await db.collection('shops').where('ownerUid','==',req.student.uid).get();
+  res.json({shops:rows.docs.map(d=>d.data()).filter(p=>p.ownerEmail?.toLowerCase()===req.student.email.toLowerCase()).map(ownerView)});
+ });
  app.post('/api/shop-applications',async(req,res)=>{
+  requireOwnerAccount(req.student,env);
   const p=validate(req.body),ref=db.collection('shops').doc(p.id);
   await db.runTransaction(async tx=>{
    const old=(await tx.get(ref)).data();
-   if(old&&old.ownerUid!==req.student.uid)throw fail(409,'This shop link is already registered. Choose another.');
-   const quota=db.collection('shopOwnerLimits').doc(req.student.uid),count=(await tx.get(quota)).data()?.count||0;
-   if(!old&&count>=5)throw fail(409,'Contact the administrator to add more shops.');
-   if(old?.status==='suspended')throw fail(403,'Contact the administrator about this suspended shop.');
+   if(old&&(old.ownerUid!==req.student.uid||old.ownerEmail?.toLowerCase()!==req.student.email.toLowerCase()))throw fail(409,'This shop link is already registered. Choose another.');
+   if(old&&old.status!=='rejected')throw fail(409,'This shop has already been submitted. Check its approval status.');
+   if(tx.list('shops').some(s=>s.id!==p.id&&(s.ownerUid===req.student.uid||s.ownerEmail?.toLowerCase()===req.student.email.toLowerCase())))throw fail(409,'Use a separate verified email for each shop.');
    const updated={...p,ownerUid:req.student.uid,ownerEmail:req.student.email,status:'pending',createdMs:old?.createdMs||Date.now(),updatedMs:Date.now(),version:Math.max(old?.version||0,old?.revisionSerial||0,old?.pendingRevision?.version||0)+1};
-   // Approved details continue serving orders while a proposed revision awaits review.
-   tx.set(ref,old?.status==='active'?{...old,revisionSerial:updated.version,pendingRevision:updated}:updated);
-   if(!old)tx.set(quota,{count:count+1});
+   tx.set(ref,updated);
   });res.status(201).json({message:'Application saved for administrator review.'});
  });
  app.get('/api/shop-qr/:id',async(req,res)=>{
-  const id=shopId(req.params.id),p=(await db.collection('shops').doc(id).get()).data();
-  if(!p||(!isAdmin(req.student)&&p.ownerUid!==req.student.uid))throw fail(404,'Shop not found.');
-  if(p.status!=='active')throw fail(409,'The QR code is available after approval.');
-  // Relative public path is safe on any configured deployment; clients generate the absolute link.
-  const origin=process.env.PUBLIC_APP_URL;
+  const id=shopId(req.params.id);
+  if(id==='kitsw'){
+   if(!require('./access-roles.cjs').isStaff(req.student,env))throw fail(403,'KITSW counter access required.');
+  }else{
+   requireOwnerAccount(req.student,env);
+   const p=(await db.collection('shops').doc(id).get()).data();
+   if(!p||p.id!==id||p.ownerUid!==req.student.uid||p.ownerEmail?.toLowerCase()!==req.student.email.toLowerCase())throw fail(404,'Shop not found.');
+   if(p.status!=='active')throw fail(409,'The QR code is available after approval.');
+  }
+  // Use the configured deployment origin when available.
+  const origin=env.PUBLIC_APP_URL;
   let base=origin;
   if(!base){const host=req.get('host');if(!/^[a-zA-Z0-9.:-]+$/.test(host||''))throw fail(400,'Invalid website address.');base=req.protocol+'://'+host;}
-  const link=new URL('/dashboard.html?shop='+id,base).href;
+  const link=new URL(id==='kitsw'?'/':'/dashboard.html?shop='+id,base).href;
   res.json({link,qr:await QRCode.toDataURL(link,{width:600,margin:3})});
  });
  app.get('/api/admin/shops',async(req,res)=>{
-  if(!isAdmin(req.student))throw fail(403,'Administrator access required.');
+  if(!isAdmin(req.student,env))throw fail(403,'Administrator access required.');
   const rows=await db.collection('shops').get();res.json({shops:rows.docs.map(d=>d.data())});
  });
  app.post('/api/admin/shops/:id/review',async(req,res)=>{
-  if(!isAdmin(req.student))throw fail(403,'Administrator access required.');
+  if(!isAdmin(req.student,env))throw fail(403,'Administrator access required.');
   const id=shopId(req.params.id),decision=req.body.decision;
   if(!['approve','reject','suspend','reactivate'].includes(decision))throw fail(400,'Choose a review decision.');
   const reason=String(req.body.reason||'').trim();if(reason.length>500||(['reject','suspend'].includes(decision)&&reason.length<5))throw fail(400,'Give a short reason for this decision.');
   await db.runTransaction(async tx=>{
-   const ref=db.collection('shops').doc(id),p=(await tx.get(ref)).data();if(!p)throw fail(404,'Shop not found.');
+   const ref=db.collection('shops').doc(id),p=(await tx.get(ref)).data();if(!p||p.id!==id)throw fail(404,'Shop not found.');
    if(req.body.version!==p.version||req.body.revisionVersion!==(p.pendingRevision?.version||null))throw fail(409,'Shop details changed. Refresh before reviewing.');
    let updated;
    if(decision==='approve') {if(p.status==='suspended')throw fail(409,'Reactivate the shop before approving revised details.');if(p.status!=='pending'&&!p.pendingRevision)throw fail(409,'No pending application.');updated={...(p.pendingRevision||p),status:'active',pendingRevision:null,reviewNote:reason};}
    if(decision==='reject') {if(p.status!=='pending'&&!p.pendingRevision)throw fail(409,'No pending application.');updated=p.pendingRevision?{...p,pendingRevision:null,reviewNote:reason}:{...p,status:'rejected',reviewNote:reason};}
    if(decision==='suspend') {if(p.status!=='active')throw fail(409,'Only active shops can be suspended.');updated={...p,status:'suspended',reviewNote:reason};}
    if(decision==='reactivate') {if(p.status!=='suspended')throw fail(409,'This shop is not suspended.');updated={...p,status:'active',reviewNote:reason};}
-   tx.set(ref,{...updated,reviewedBy:req.student.uid,reviewedMs:Date.now()});
+   if(decision==='approve'||decision==='reactivate')checkRecipient(tx,updated,env);
+   tx.set(ref,{...updated,reviewedBy:req.student.uid,reviewedMs:Date.now(),version:Math.max(p.version,updated.version||0)+1});
    tx.create(db.collection('adminAudit').doc(),{action:'shop_'+decision,shopId:id,actorUid:req.student.uid,atMs:Date.now(),reason});
   });res.json({ok:true});
  });

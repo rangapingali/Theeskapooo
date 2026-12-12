@@ -37,6 +37,7 @@ window.ShopContext=(()=>{
   }
   if(p.status==='suspended'){const n=document.createElement('p');n.className='notice';n.textContent='New orders are paused for this shop. Existing customers can still check their orders and contact the shop.';banner.append(n);}
   state.applyPricing();
+  if(!guestPage){address.textContent='Order desk · '+p.city;return;}
   const phone=document.createElement('a');phone.href='tel:+'+(p.phone.length===10?'91':'')+p.phone;phone.textContent='Contact shop: '+p.phone;banner.append(phone);
   document.querySelectorAll('.estimate-note').forEach(n=>n.textContent='₹'+p.rates.bw+' B&W / ₹'+p.rates.colour+' colour per printed side.');
   const priority=document.querySelector('#priority-summary');if(priority)priority.textContent='Priority fee: ₹'+p.rates.priority;

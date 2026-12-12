@@ -96,6 +96,16 @@ function showAccount(user) {
   $('.auth-tabs').hidden = true;
   $('#back-login').hidden = true;
   $('#account-panel').hidden = false;
+  if (!auth.isCollegeEmail(user.email)) {
+    $('#login-title').textContent='Staff account signed in';
+    $('.login-subtitle').textContent='Use staff access below, or log out to sign in as a student.';
+    $('#account-email').textContent=user.email;
+    $('#account-badge').textContent='Separate account';
+    $('#account-message').textContent='';
+    $('#verification-actions').hidden=true;
+    $('#open-dashboard').hidden=true;
+    return;
+  }
   const verified = user.emailVerified && auth.isCollegeEmail(user.email);
   $('#login-title').textContent = verified ? 'You are signed in.' : 'Verify your email.';
   $('.login-subtitle').textContent = verified ? 'Welcome to THEESKAPOOO.' : 'One quick step to confirm you are part of KITSW.';

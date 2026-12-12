@@ -65,7 +65,7 @@ test('declaration mode removes recipient approval and allows declared-paid hando
     assert.match(d.querySelector('#operator-orders').textContent,/Declared paid/);
     assert.equal(d.querySelector('#operator-orders form'),null);
     const handover=[...d.querySelectorAll('#operator-orders button')].find(b=>b.textContent==='Confirm handed over');
-    assert.equal(handover.disabled,false);handover.click();await tick();
+    assert.equal(handover.disabled,false);handover.click();dom.window.document.querySelector('.handover-confirm button').click();await tick();
     assert.equal(action,'collected');assert.match(d.querySelector('#operator-orders').textContent,/No orders/);
   } finally {dom.window.close();}
 });
@@ -76,7 +76,7 @@ test('same-account operator UI denies unassigned access without loading other st
   dom.window.OrderService = { me: async () => ({ isOperator: false }), operatorOrders: async () => { calls++; return { orders: [] }; } };
   try {
     dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root, 'operator.js'), 'utf8')); await tick();
-    assert.equal(calls, 0); assert.match(dom.window.document.querySelector('#operator-banner').textContent, /student account is active/);
+    assert.equal(calls, 0); assert.match(dom.window.document.querySelector('#operator-banner').textContent, /does not have access/);
     assert.equal(dom.window.document.querySelector('#header-student-link'),null);
   } finally { dom.window.close(); }
 });
@@ -93,7 +93,7 @@ test('operator preview checks amount and labels simulated approval', async () =>
     assert.match($('#operator-feedback').textContent, /No real order/);
     $('[data-filter=all]').click(); assert.match($('#operator-orders').textContent, /Paid/);
     const handover = [...dom.window.document.querySelectorAll('#operator-orders button')].find(b => b.textContent === 'Confirm handed over');
-    handover.click(); await tick();
+    handover.click();dom.window.document.querySelector('.handover-confirm button').click(); await tick();
     assert.match($('#operator-orders').textContent, /No orders/);
     $('[data-filter=history]').click(); assert.match($('#operator-orders').textContent, /Collected/);
     $('#shop-toggle').click(); await tick(); assert.match($('#shop-status').textContent, /Busy/);
@@ -178,7 +178,7 @@ test('offline orders can record cash and status actions carry the required stude
     assert.equal(actions[1].body.studentPresent, true);
     [...$('#operator-orders').querySelectorAll('button')].find(button => button.textContent === 'Mark ready to collect').click(); await tick();
     assert.equal(actions[2].body.status, 'ready');
-    [...$('#operator-orders').querySelectorAll('button')].find(button => button.textContent === 'Confirm handed over').click(); await tick();
+    [...$('#operator-orders').querySelectorAll('button')].find(button => button.textContent === 'Confirm handed over').click(); $('.handover-confirm button').click(); await tick();
     assert.equal(actions[3].body.status, 'collected');
   } finally { dom.window.close(); }
 });
@@ -368,4 +368,25 @@ test('operator search combines collection slot and number without losing orders'
  dom.window.KitswAuth={current:async()=>({uid:'operator',email:'operator@kitsw.ac.in',emailVerified:true})};
  dom.window.OrderService={me:async()=>({isOperator:true}),configuration:async()=>({paymentMode:'self_declared'}),shop:async()=>({acceptingOrders:true}),operatorOrders:async()=>({orders})};
  try{dom.window.confirm=()=>true; dom.window.eval(fs.readFileSync(path.join(root,'operator.js'),'utf8'));await tick();const d=dom.window.document;d.querySelector('#queue-slot').value='2';d.querySelector('#queue-number').value='7';d.querySelector('#queue-slot').dispatchEvent(new dom.window.Event('input'));assert.equal(d.querySelectorAll('.order-card').length,1);assert.equal(d.querySelector('.order-card').dataset.orderId,'order2');d.querySelector('#queue-clear').click();assert.equal(d.querySelectorAll('.order-card').length,2);}finally{dom.window.close();}
+});
+
+test('guest handover checks PIN, can be cancelled, retries errors and ignores a stale poll',async()=>{
+ const dom=new JSDOM(fs.readFileSync('operator.html','utf8'),{url:'https://app.example.test/operator.html?shop=alpha',runScripts:'outside-only',pretendToBeVisual:true});
+ const w=dom.window,d=w.document,$=s=>d.querySelector(s);let poll,release,posts=0;
+ const order={id:'guest-1',uid:'guest',guestOrder:true,status:'ready',paymentStatus:'declared_paid',quoteAmountPaise:500,files:[]};
+ w.setInterval=fn=>{poll=fn;};
+ w.KitswAuth={current:async()=>({uid:'owner',emailVerified:true,email:'owner@example.test'})};
+ w.OrderService={me:async()=>({isOperator:true}),shop:async()=>({acceptingOrders:true}),operatorOrders:async()=>({orders:[{...order}]}),
+ operatorAction:async(id,kind,body)=>{posts++;assert.equal(id,order.id);assert.equal(body.status,'collected');if(body.collectionPin!=='123456')throw Error('Wrong PIN');return{order:{...order,status:'collected'}};}};
+ try{
+  w.eval(fs.readFileSync('operator.js','utf8'));await tick();$('.queue-ticket').click();
+  w.OrderService.operatorOrders=()=>new Promise(r=>release=r);const pending=poll();await tick();
+  const pin=$('.order-next-action input'),start=$('.status-action'),save=$('.handover-confirm .primary-action');
+  start.click();assert.match($('.handover-feedback').textContent,/six-digit/);assert.equal(posts,0);
+  pin.value='654321';start.click();$('.handover-confirm .secondary-action').click();assert.equal(posts,0);
+  start.click();save.click();await tick();assert.match($('.handover-feedback').textContent,/Wrong PIN/);
+  pin.value='123456';pin.dispatchEvent(new w.Event('input',{bubbles:true}));start.click();save.click();save.click();await tick();
+  assert.equal(posts,2);assert.equal($('.queue-ticket'),null);release({orders:[order]});await pending;
+  assert.equal($('.queue-ticket'),null);$('[data-filter=history]').click();assert.match($('.queue-ticket').textContent,/Collected/);
+ }finally{w.close();}
 });

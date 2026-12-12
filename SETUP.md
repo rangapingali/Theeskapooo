@@ -40,7 +40,7 @@ KITSW remains the default site with college-email login. Other shops use a separ
 - `/shop-status.html` shows only that account's approval status.
 - `/shop-home.html` shows only approved shops' QR codes.
 
-The administrator uses `/admin-login.html`, then `/admin-shops.html` to review applications. KITSW operators use `/kitsw-login.html`; the existing `rangapingali@gmail.com` account remains the temporary default KITSW/admin account until the owner supplies a separate KITSW operator email. Do not reuse a student account for shop ownership.
+The administrator uses `/admin-login.html`, then `/admin-shops.html` to review applications. KITSW operators use `/kitsw-login.html`; the existing `rangapingali@gmail.com` account remains the temporary default KITSW/admin account until the owner supplies a separate KITSW operator email. Do not reuse a student account for shop ownership. Never share the temporary administrator login. A new KITSW owner can create and verify an account on /shop-signup.html, skip external shop registration, then use /kitsw-login.html after the operator email is assigned on Render. The KITSW My QR link opens the student login QR. Existing external owners with multiple shops should be migrated to unique verified accounts before rollout.
 
 1. The owner enters the shop name, unique link name, contact phone, address, opening hours, closing days, A4 prices, UPI ID and recipient name.
 2. The platform administrator signs into `/admin-login.html` and reviews the application at `/admin-shops.html`. Check the actual shop and payment recipient before approval; email verification alone does not verify either.
@@ -48,12 +48,12 @@ The administrator uses `/admin-login.html`, then `/admin-shops.html` to review a
 4. Customers scan, upload, choose settings and place an order using the existing online-checkbox or offline-payment workflow. Prices, payment recipient, orders, earnings, queue numbers and files belong to the selected shop.
 5. Guest customers should save the collection receipt, including the private six-digit pickup PIN. Orders remain accessible in the same browser for up to 30 days. Staff enter the customer's PIN before confirming handover. A queue number alone is not proof of ownership. Clearing cookies loses access; keep the downloaded receipt and PIN. There is no unauthenticated order lookup or automatic PIN recovery.
 
-Owner edits require fresh admin review; approved details continue operating meanwhile. Admin suspension blocks new orders but keeps existing order tracking available. Shop staff select their normal printer app from the prepared PDF share menu. Direct printer automation remains available only in the existing KITSW setup.
+One verified email can submit one shop. Only a returned application can be edited and resubmitted. Check each UPI ID against the shop, including before reactivation. Keep MERCHANT_UPI_REFERENCE unique when changing the campus recipient. Admin suspension blocks new orders but keeps existing order tracking available. Shop staff select their normal printer app from the prepared PDF share menu. Direct printer automation remains available only in the existing KITSW setup.
 
 ### Account separation and access
 
-- A shop-owner account can see only shops whose `ownerUid` matches that Firebase account. It cannot see another owner's applications, review controls or QR.
-- A shop owner receives only the registration, approval-status and approved-QR screens. The order desk remains a separate KITSW/operator workspace.
+- A shop-owner account can see only shops whose account ID and verified email both match the original registration. Changing the login email requires a coordinated update to the shop record. It cannot see another owner's applications, review controls or QR.
+- An approved owner signs in at /shop-login.html and selects their order desk or customer QR. Their order desk uses /operator.html?shop=their-shop-name and their own shop data. See /account-guide.html for the user manual.
 - The administrator account can review all shop applications, but it is not a shop-owner account.
 - The KITSW operator account is configured through `PRINT_OPERATOR_EMAILS`; the administrator account is configured through `PRINT_ADMIN_EMAILS`. For a separate KITSW owner, create the Firebase account, verify it, and add its exact email to `PRINT_OPERATOR_EMAILS`. Keep `PRINT_ADMIN_EMAILS` for the administrator only.
 - The current default owner account is preserved as `rangapingali@gmail.com` for continuity. Replace it in the server environment when a dedicated KITSW operator email is available.

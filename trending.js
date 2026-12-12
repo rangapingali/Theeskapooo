@@ -62,10 +62,11 @@
   async function start() {
     try {
       const actor = await window.KitswAuth.current();
-      if (!actor?.emailVerified) { $('#trending-banner').textContent = 'Sign in with your verified college account to manage quick prints.'; return; }
+      if (!actor?.emailVerified) { $('#trending-banner').textContent = 'Sign in with your verified shop account to manage quick prints.'; return; }
       $('#trending-operator-email').textContent = actor.email;
       allowed = (await api.me()).isOperator === true;
-      $('#trending-banner').textContent = allowed ? 'Operator access confirmed. These titles and prices appear in the student order screen.' : 'Your student account is active, but operator access has not been assigned.';
+      const qr=$('.customer-qr-link');if(qr){qr.hidden=!allowed;if(!window.ShopContext?.external)qr.href='shop-home.html?shop=kitsw';}
+      $('#trending-banner').textContent = allowed ? 'Operator access confirmed. These titles and prices appear in the student order screen.' : 'This account is not assigned to this shop.';
       $('#trending-admin').hidden = !allowed;
       if (allowed) await load();
     } catch (error) { $('#trending-banner').textContent = error.message || 'Could not verify operator access. Refresh to retry.'; }

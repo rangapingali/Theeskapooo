@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),express=require('express');
 const {randomUUID}=require('node:crypto'),{Readable}=require('node:stream');
 const scope=require('../server/shop-context.cjs'),{authorizeIdentity}=require('../server/shop-access.cjs');
-function memory(){const records=new Map();let queue=Promise.resolve();const snap=(id,v)=>({id,exists:v!=null,data:()=>structuredClone(v)});const collection=(path,filter)=>({doc(id=randomUUID()){const r={id,path:path+'/'+id,get:async()=>snap(id,records.get(r.path)),childCollection:n=>collection(r.path+'/'+n)};return r;},where:(f,o,v)=>collection(path,[f,v]),orderBy(){return this;},limit(){return this;},async get(){return{docs:[...records].filter(([p,v])=>v&&p.startsWith(path+'/')&&p.split('/').length===path.split('/').length+1&&(!filter||v[filter[0]]===filter[1])).map(([p,v])=>snap(p.split('/').pop(),v))};}});return{records,collection,runTransaction(fn){const run=queue.then(async()=>{const copy=structuredClone(records);const result=await fn({get:async r=>snap(r.id,copy.get(r.path)),set:(r,v)=>copy.set(r.path,structuredClone(v)),create:(r,v)=>{assert.ok(!copy.has(r.path));copy.set(r.path,structuredClone(v));},update:(r,v)=>{assert.ok(copy.has(r.path));copy.set(r.path,{...copy.get(r.path),...structuredClone(v)});}});records.clear();for(const [k,v]of copy)records.set(k,v);return result;});queue=run.catch(()=>{});return run;}};}
+function memory(){const records=new Map();let queue=Promise.resolve();const snap=(id,v)=>({id,exists:v!=null,data:()=>structuredClone(v)});const collection=(path,filter)=>({doc(id=randomUUID()){const r={id,path:path+'/'+id,get:async()=>snap(id,records.get(r.path)),childCollection:n=>collection(r.path+'/'+n)};return r;},where:(f,o,v)=>collection(path,[f,v]),orderBy(){return this;},limit(){return this;},async get(){return{docs:[...records].filter(([p,v])=>v&&p.startsWith(path+'/')&&p.split('/').length===path.split('/').length+1&&(!filter||v[filter[0]]===filter[1])).map(([p,v])=>snap(p.split('/').pop(),v))};}});return{records,collection,runTransaction(fn){const run=queue.then(async()=>{const copy=structuredClone(records);const result=await fn({list:name=>[...copy].filter(([k])=>k.startsWith(name+'/')).map(([,v])=>v),get:async r=>snap(r.id,copy.get(r.path)),set:(r,v)=>copy.set(r.path,structuredClone(v)),create:(r,v)=>{assert.ok(!copy.has(r.path));copy.set(r.path,structuredClone(v));},update:(r,v)=>{assert.ok(copy.has(r.path));copy.set(r.path,{...copy.get(r.path),...structuredClone(v)});}});records.clear();for(const [k,v]of copy)records.set(k,v);return result;});queue=run.catch(()=>{});return run;}};}
 const application=(id='alpha-shop')=>({id,name:id,ownerName:'Shop Owner',phone:'9876543210',address:'Main Road Shop 12',city:'Warangal',state:'Telangana',pincode:'506001',open:'09:00',close:'18:30',closedDays:[],rates:{bw:3,colour:12,priority:9},upiId:id+'@bank',payeeName:id,termsAccepted:true});
 test('maintenance visits each shop with isolated storage even when another shop fails',async()=>{
  const db=memory(),stores=new Map(),removed=[],seen=[];
@@ -19,9 +19,9 @@ test('shop registration, guest orders, pricing, payment and documents stay isola
  const multi=require('../server/multi-shop.cjs').createMultiShop({db,bucket:storage,paymentConfig:require('../server/payment-config.cjs').paymentConfiguration(env),env,createShopStore:id=>{if(!stores.has(id))stores.set(id,memory());return stores.get(id);}});
  const guests=require('../server/guest-sessions.cjs').guestSessions(db),app=express();app.use(express.json());app.use('/api',multi.middleware);app.post('/api/guest-session',guests.start);
  app.get('/api/config',(req,res)=>res.json({shop:multi.publicProfile()}));
- const tokens={ownerA:{uid:'owner-a',email:'a@example.com',email_verified:true},ownerB:{uid:'owner-b',email:'b@example.com',email_verified:true},admin:{uid:'admin',email:'rangapingali@gmail.com',email_verified:true},college:{uid:'college',email:'s@kitsw.ac.in',email_verified:true},unverified:{uid:'no',email:'no@example.com',email_verified:false}};
+ const tokens={changed:{uid:'owner-a',email:'changed@example.com',email_verified:true},campus:{uid:'assigned',email:'kitsw-owner@kitsw.ac.in',email_verified:true},ownerC:{uid:'owner-c',email:'c@example.com',email_verified:true},ownerA:{uid:'owner-a',email:'a@example.com',email_verified:true},ownerB:{uid:'owner-b',email:'b@example.com',email_verified:true},admin:{uid:'admin',email:'rangapingali@gmail.com',email_verified:true},college:{uid:'college',email:'s@kitsw.ac.in',email_verified:true},unverified:{uid:'no',email:'no@example.com',email_verified:false}};
  app.use('/api',async(req,res,next)=>{req.student=tokens[req.get('x-user')]||await guests.identity(req);authorizeIdentity(req.student,req.path);next();});
- require('../server/shop-registry.cjs').registerRegistry(app,{db});
+ require('../server/shop-registry.cjs').registerRegistry(app,{db,env});
  const deps={db:multi.db,bucket:multi.bucket,paymentConfig:multi.paymentConfig,env:multi.env,publicOrder:(s,receipt)=>require('../server/public-order.cjs')({id:s.id,data:()=>{const o=s.data();return{...o,createdAt:{toDate:()=>new Date(o.createdAt)}};}},receipt),FieldValue:{serverTimestamp:()=>Date.now()}};
  require('../server/upload-routes.cjs')(app,{...deps,inspectDocument:async()=>2});
  for(const route of ['manual-routes','payment-drafts','order-routes'])require('../server/'+route+'.cjs')(app,deps);
@@ -39,7 +39,14 @@ test('shop registration, guest orders, pricing, payment and documents stay isola
   assert.equal((await request('/admin/shops/alpha-shop/review',{user:'admin',body:{decision:'approve',version:1,revisionVersion:null}})).status,200);
   assert.equal((await request('/shop-applications',{user:'ownerB',body:{...application('beta-shop'),rates:{bw:7,colour:20,priority:4}}})).status,201);
   assert.equal((await request('/admin/shops/beta-shop/review',{user:'admin',body:{decision:'approve',version:1,revisionVersion:null}})).status,200);
+  assert.equal((await request('/operator/orders',{shop:'alpha-shop',user:'admin'})).status,403);
   const profile=(await request('/config',{shop:'alpha-shop'})).data.shop;assert.equal(profile.name,'alpha-shop');assert.equal(profile.ownerEmail,undefined);assert.equal(profile.upiId,undefined);
+  assert.equal((await request('/shop-qr/kitsw',{user:'ownerA'})).status,403);
+  assert.equal((await request('/shop-qr/alpha-shop',{user:'changed'})).status,404);
+  assert.equal((await request('/operator/orders',{shop:'alpha-shop',user:'changed'})).status,403);
+  assert.equal((await request('/shop-qr/kitsw',{user:'campus'})).data.link,origin+'/');
+  assert.equal((await request('/operator/orders',{shop:'alpha-shop',user:'campus'})).status,403);
+  assert.equal((await request('/orders',{shop:'alpha-shop',user:'ownerA'})).status,403);
   const qr=await request('/shop-qr/alpha-shop',{user:'ownerA'});assert.equal(qr.status,200);assert.match(qr.data.link,/dashboard.html\?shop=alpha-shop$/);assert.match(qr.data.qr,/^data:image\/png/);
   assert.equal((await request('/shop-qr/alpha-shop',{user:'ownerB'})).status,404);
   const a=await request('/guest-session',{shop:'alpha-shop',body:{}}),b=await request('/guest-session',{shop:'beta-shop',body:{}});assert.equal(a.status,200);assert.ok(a.cookie&&!a.cookie.includes(a.data.uid));assert.notEqual(a.data.uid,b.data.uid);
@@ -56,8 +63,9 @@ test('shop registration, guest orders, pricing, payment and documents stay isola
   const input={id,shop:'campus',notes:'',pickupTime:null,paymentPreference:'online',priority:true,files:[{name:'notes.pdf',size:bytes.length,path:ua.data.path,settings:{...require('../print-core.js').defaults,pages:2}}]};
   const draftA=await request('/payment-drafts',{shop:'alpha-shop',cookie:a.cookie,body:input});assert.equal(draftA.status,200,JSON.stringify(draftA));assert.equal(draftA.data.amountPaise,1500);assert.equal(draftA.data.payee.upiId,'alpha-shop@bank');
   const inputB={...input,files:[{...input.files[0],path:ub.data.path,size:Buffer.byteLength('%PDF different')}]};
+  assert.equal(draftA.data.qr,await require('qrcode').toDataURL(draftA.data.uri,{width:256,margin:2}));
   const drafts=await Promise.all(Array.from({length:8},(_,i)=>request('/payment-drafts',{shop:i%2?'alpha-shop':'beta-shop',cookie:a.cookie,body:i%2?input:inputB})));
-  drafts.forEach((d,i)=>{assert.equal(d.status,200);assert.equal(d.data.amountPaise,i%2?1500:1800);assert.equal(d.data.payee.upiId,i%2?'alpha-shop@bank':'beta-shop@bank');});
+  drafts.forEach((d,i)=>{assert.equal(d.status,200);assert.equal(d.data.amountPaise,i%2?1500:1800);assert.equal(d.data.payee.upiId,i%2?'alpha-shop@bank':'beta-shop@bank');assert.equal(new URL(d.data.uri).searchParams.get('pa'),d.data.payee.upiId);});
   const oa=await request('/orders',{shop:'alpha-shop',cookie:a.cookie,body:{...input,paymentDeclared:true}});assert.equal(oa.status,201,JSON.stringify(oa));assert.match(oa.data.order.collectionPin,/^\d{6}$/);
   const ob=await request('/orders',{shop:'beta-shop',cookie:a.cookie,body:{...inputB,paymentDeclared:true}});assert.equal(ob.status,201);assert.equal(ob.data.order.quoteAmountPaise,1800);
   assert.equal((await request('/orders',{shop:'alpha-shop',cookie:b.cookie})).data.orders.length,0);
@@ -74,10 +82,23 @@ test('shop registration, guest orders, pricing, payment and documents stay isola
   assert.equal((await request('/operator/orders/'+id+'/status',{shop:'alpha-shop',user:'ownerA',body:{status:'collected',collectionPin:oa.data.order.collectionPin}})).status,200);
   await new Promise(r=>setTimeout(r,30));assert.equal(objects.has('shops/alpha-shop/'+ua.data.path),false);assert.equal(objects.has('shops/beta-shop/'+ub.data.path),true);
   const list=(await request('/my-shops',{user:'ownerA'})).data.shops;assert.equal(list.length,1);
-  await request('/shop-applications',{user:'ownerA',body:{...application(),rates:{bw:9,colour:30,priority:1}}});assert.equal((await request('/config',{shop:'alpha-shop'})).data.shop.rates.bw,3);
-  assert.equal((await request('/admin/shops/alpha-shop/review',{user:'admin',body:{decision:'approve',version:1,revisionVersion:null}})).status,409);
-  assert.equal((await request('/admin/shops/alpha-shop/review',{user:'admin',body:{decision:'approve',version:1,revisionVersion:2}})).status,200);
-  assert.equal((await request('/config',{shop:'alpha-shop'})).data.shop.rates.bw,9);
+  assert.deepEqual(list,[{id:'alpha-shop',name:'alpha-shop',status:'active'}]);
+  assert.equal((await request('/shop-applications',{user:'ownerA',body:application()})).status,409);
+  assert.equal((await request('/shop-applications',{user:'ownerA',body:application('extra-shop')})).status,409);
+  for(const user of ['admin','college'])assert.equal((await request('/shop-applications',{user,body:application('extra-shop')})).status,403);
+  const submit=upiId=>request('/shop-applications',{user:'ownerC',body:{...application('gamma-shop'),upiId}});
+  const review=(version,decision='approve')=>request('/admin/shops/gamma-shop/review',{user:'admin',body:{decision,version,revisionVersion:null,reason:'Check recipient'}});
+  assert.equal((await submit('ALPHA-shop@bank')).status,201);
+  assert.equal((await request('/shop-qr/gamma-shop',{user:'ownerC'})).status,409);
+  assert.equal((await review(1)).status,409);
+  assert.equal((await review(1,'reject')).status,200);
+  const returned=(await request('/my-shops',{user:'ownerC'})).data.shops[0];
+  assert.equal(returned.reviewNote,'Check recipient');assert.equal(returned.reviewedBy,undefined);
+  assert.equal((await submit('kitsw@bank')).status,201);
+  assert.equal((await review(1)).status,409);assert.equal((await review(3)).status,409);
+  assert.equal((await review(3,'reject')).status,200);
+  assert.equal((await submit('unique@bank')).status,201);assert.equal((await review(5)).status,200);
+  assert.equal((await request('/config',{shop:'alpha-shop'})).data.shop.rates.bw,3);
   assert.equal((await request('/admin/shops/alpha-shop/review',{user:'admin',body:{decision:'suspend',reason:'Owner requested a pause',version:2,revisionVersion:null}})).status,200);
   assert.equal((await request('/guest-session',{shop:'alpha-shop',body:{}})).status,403);
   assert.equal((await request('/guest-session',{shop:'alpha-shop',cookie:a.cookie,body:{}})).status,200);

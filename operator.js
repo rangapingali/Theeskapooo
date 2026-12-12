@@ -9,7 +9,7 @@
   let orders = [], actor, allowed = false, busy = false, loading = false, filter = 'all';
   let earningsTimer;
   const unreadOrders = new Set();
-  let selectedOrderId = null;
+  let selectedOrderId = null, actionVersion = 0;
   let knownOrders = null;
   function observeOrders(latest, apply = true) {
     if (!Array.isArray(latest)) throw Error('The server returned an invalid order list.');
@@ -154,6 +154,9 @@
   function submitButton(form, text) { const button = node('button', text, 'secondary-action'); button.type = 'submit'; form.append(button); return button; }
   async function act(order, action, body) {
     if (busy || !allowed) return;
+    actionVersion++;
+    const inline = [...document.querySelectorAll('.order-card')].find(card=>card.dataset.orderId===order.id)?.querySelector('.handover-feedback');
+    if(inline && body.status==='collected')inline.textContent='Saving handover…';
     const controls = [...$('#operator-orders').querySelectorAll('button,input,select,textarea')].map(el => [el, el.disabled]);
     let saved = false;
     busy = true; message('Saving this update…'); controls.forEach(([el]) => { el.disabled = true; });
@@ -167,17 +170,39 @@
         message('PREVIEW updated. No real order, payment or bank record was changed.'); render();
       } else {
         const result = await api.operatorAction(order.id, action, body);
-        if (result.order) Object.assign(order, result.order); else await load();
-        message('Saved. The student’s dashboard refreshes automatically.');
+        if(body.status==='collected' && result?.order?.status!=='collected')throw Error('Handover could not be confirmed. Refresh and check History before retrying.');
+        if (result.order) Object.assign(order, result.order); else applyLatestOrders((await api.operatorOrders()).orders);
+        message(body.status==='collected'?orderCode(order)+' handed over. You can find it in History.':'Saved. The customer’s dashboard refreshes automatically.');
       }
       acknowledge(order); saved = true;
-    } catch (error) { message(error.message); }
+    } catch (error) { message(error.message); if(inline && body.status==='collected'){inline.textContent=error.message;inline.scrollIntoView?.({block:'nearest'});} }
     finally {
       busy = false; $('#operator-orders').removeAttribute('aria-busy');
-      if (saved) { editing = false; render(); }
+      if (saved) { editing = false; render(); if(body.status==='collected')$('#operator-feedback').scrollIntoView?.({block:'center'}); }
       else { editing = true; controls.forEach(([el, disabled]) => { el.disabled = disabled; }); }
       renderShop();
     }
+  }
+  function addHandover(order, area, pin) {
+    const feedback=node('p','','handover-feedback');feedback.setAttribute('role','status');
+    const start=node('button','Confirm handed over','primary-action status-action');
+    const panel=node('div',undefined,'handover-confirm');panel.hidden=true;
+    const save=node('button','Complete handover','primary-action');
+    const cancel=node('button','Go back','secondary-action');
+    for(const button of [start,save,cancel])button.type='button';
+    panel.append(node('strong','Hand over '+orderCode(order)+'?'),node('p','This closes the order and deletes its uploaded files.'),save,cancel);
+    area.append(start,panel,feedback);
+    if(!paid(order)){start.disabled=true;feedback.textContent='Record payment before handing over this order.';return;}
+    function valid(){
+      if(!pin || /^[0-9]{6}$/.test(pin.value.trim()))return true;
+      feedback.textContent='Enter the six-digit pickup PIN from the customer’s receipt.';
+      pin.focus();return false;
+    }
+    function reset(){panel.hidden=true;start.hidden=false;feedback.textContent='';}
+    if(pin){pin.required=true;pin.addEventListener('input',reset);}
+    start.onclick=()=>{if(busy || !valid())return;editing=true;feedback.textContent='';start.hidden=true;panel.hidden=false;cancel.focus({preventScroll:true});panel.scrollIntoView?.({block:'nearest'});};
+    cancel.onclick=()=>{reset();editing=!!pin?.value;start.focus();};
+    save.onclick=()=>{if(!busy && valid())act(order,'status',{status:'collected',...(pin?{collectionPin:pin.value.trim()}:{})});};
   }
   function paymentReview(card, order) {
     const claim = order.manualPayment;
@@ -256,7 +281,7 @@
       const text = [order.id,order.email,orderCode(order),order.collectionSlot?.date,order.paymentAppointment?.date,...(order.files||[]).map(f=>f.name),...(order.trendingPrints||[]).map(f=>f.title)].join(' ').toLowerCase();
       return (!query || text.includes(query)) && (!slot || Number(order.collectionSlot?.slot)===Number(slot)) && (!number || Number(order.offlineNumber||order.collectionSlot?.number)===Number(number)) && (!date || (order.collectionSlot?.date||order.paymentAppointment?.date||indiaDateKey(new Date(order.createdAt)))===date);
     });
-    if ($('#queue-result-count')) $('#queue-result-count').textContent = selected.length + ' orders shown';
+    if ($('#queue-result-count')) $('#queue-result-count').textContent = selected.length + (selected.length===1?' order shown':' orders shown');
     if (!selected.some(order=>order.id===selectedOrderId)) selectedOrderId=null;
     if (!selected.length) { list.append(node('div', allowed ? 'No orders in this queue.' : 'Operator access is required to view orders.', 'panel empty-orders')); return; }
     const queueGroup = order => waitingOffline(order) ? 3 : ({accepted:0,submitted:0,printing:1,ready:2}[order.status] ?? 4);
@@ -297,14 +322,14 @@
         if (order.paymentAppointment) code.append(node('span', order.paymentAppointment.date + ' · Pay at ' + order.paymentAppointment.time + ' IST'), node('small', 'Payment deadline: ' + new Date(order.paymentAppointment.deadlineMs).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })));
         card.append(code);
       }
-      const labels = { accepted: 'New order', submitted: 'Older order', printing: 'Printing', ready: 'Ready to collect', collected: 'Collected', cancelled: 'Cancelled', unpaid: 'Unpaid', paid: 'Paid', declared_paid: 'Declared paid (student)', pending_verification: 'Payment to check', rejected: 'Payment not confirmed' };
+      const labels = { accepted: 'New order', submitted: 'Older order', printing: 'Printing', ready: 'Ready to collect', collected: 'Collected', cancelled: 'Cancelled', unpaid: 'Unpaid', paid: 'Paid', declared_paid: order.guestOrder?'Declared paid (customer)':'Declared paid (student)', pending_verification: 'Payment to check', rejected: 'Payment not confirmed' };
       const top = node('div', undefined, 'order-card-top'); const heading = node('div');
       const title = node('h2', '#' + order.id.slice(0, 8).toUpperCase()); title.title = order.id; title.tabIndex = -1;
       heading.append(title, node('p', order.email || 'Walk-in customer')); top.append(heading, node('span', `${labels[order.status] || order.status} / ${labels[order.paymentStatus] || order.paymentStatus}`, 'status-pill')); card.append(top);
       if (order.collectionSlot) {
         const slot = order.collectionSlot;
         const badge = node('div', undefined, 'collection-slot shop-slot');
-        badge.append(node('strong', 'Slot ' + slot.slot + ' / No. ' + String(slot.number).padStart(3, '0')), node('span', slot.date + ' | ' + (slot.startTime||slot.startHour+':00') + '–' + (slot.endTime||slot.endHour+':00') + ' IST'));
+        badge.append(node('strong', 'Slot ' + slot.slot + ' / No. ' + String(slot.number).padStart(3, '0')), node('span', (slot.date||'') + ((slot.startTime || Number.isInteger(slot.startHour)) && (slot.endTime || Number.isInteger(slot.endHour)) ? ' | ' + (slot.startTime||slot.startHour+':00') + '–' + (slot.endTime||slot.endHour+':00') + ' IST' : '')));
         card.append(badge);
       }
       card.append(node('p', count + ' item' + (count===1?'':'s') + ' · Total ' + (Number.isInteger(order.quoteAmountPaise)?money(order.quoteAmountPaise):'not available'), 'selected-order-total'));
@@ -390,7 +415,7 @@
             finally { print.disabled = false; print.textContent = 'Preview prepared PDF ↗'; }
           }); extra.append(print);
         }
-        if(window.ShopContext?.external){automation.querySelectorAll('button,select').forEach(n=>n.disabled=true);automation.append(node('p','Direct automation is not configured for this shop. Use the printer-app options above.'));}row.append(extra, automation);
+        row.append(extra);if(!window.ShopContext?.external)row.append(automation);
         content.append(row);
       });
       content.append(node('p', `Pickup: ${order.pickupTime ? new Date(order.pickupTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST' : 'When ready'}`, 'order-key-details'));
@@ -413,7 +438,8 @@
       if(collectionPin){collectionPin.inputMode='numeric';collectionPin.pattern='[0-9]{6}';collectionPin.maxLength=6;collectionPin.autocomplete='off';}
       const pagesCheck = next === 'printing' && (order.files || []).some(file => file.pageCountSource === 'manual') ? checkField(actionArea, 'I checked the student-entered page counts in the documents. If they differ, contact the student before printing.') : null;
       const studentPresent = next === 'printing' && paid(order) && order.paymentPreference === 'offline' ? checkField(actionArea, 'The student is present and I matched their offline identification number before printing.') : null;
-      if (next) { const button = node('button', { printing: 'Mark printing', ready: 'Mark ready to collect', collected: 'Confirm handed over' }[next], 'primary-action status-action'); button.disabled = (next === 'collected' && !['paid','declared_paid'].includes(order.paymentStatus)) || (next === 'printing' && !['paid','declared_paid'].includes(order.paymentStatus)); button.addEventListener('click', () => { if (pagesCheck && !pagesCheck.checked) { message('Check the page counts in the downloaded documents first.'); pagesCheck.focus(); return; } if (studentPresent && !studentPresent.checked) { message('Confirm the student is present and match their offline identification number before printing.'); studentPresent.focus(); return; } if (next === 'collected' && !window.confirm('Hand over this order now? Its uploaded documents will be deleted after collection.')) return; act(order, 'status', { status: next, collectionPin: collectionPin?.value.trim(), pagesChecked: pagesCheck?.checked === true, studentPresent: studentPresent?.checked === true }); }); actionArea.append(button); }
+      if (next === 'collected') addHandover(order,actionArea,collectionPin);
+      else if (next) { const button = node('button', { printing: 'Mark printing', ready: 'Mark ready to collect' }[next], 'primary-action status-action'); button.disabled = (next === 'printing' && !['paid','declared_paid'].includes(order.paymentStatus)); button.addEventListener('click', () => { if (pagesCheck && !pagesCheck.checked) { message('Check the page counts in the downloaded documents first.'); pagesCheck.focus(); return; } if (studentPresent && !studentPresent.checked) { message('Confirm the student is present and match their offline identification number before printing.'); studentPresent.focus(); return; } act(order, 'status', { status: next, pagesChecked: pagesCheck?.checked === true, studentPresent: studentPresent?.checked === true }); }); actionArea.append(button); }
       if (['submitted', 'accepted'].includes(order.status) && order.paymentStatus === 'unpaid' && !order.lockedAmountPaise && !order.providerOrderId) {
         const cancel = node('button', 'Cancel unprinted order', 'quiet');
         cancel.addEventListener('click', () => { if (window.confirm('Cancel this unprinted order? The student will see it as cancelled.')) act(order, 'status', { status: 'cancelled' }); }); actionArea.append(cancel);
@@ -426,12 +452,14 @@
     if (!allowed) return;
     if (loading) { if (manual) message('A refresh is already running…'); return; }
     loading = true;
+    const version = actionVersion;
     const button = $('#operator-refresh'); button.disabled = true; button.textContent = 'Refreshing…'; button.setAttribute('aria-busy', 'true');
     try {
       if (!preview) {
         const results = await Promise.allSettled([earningsPage ? Promise.resolve() : refreshShop(), api.operatorOrders()]);
         if (results[1].status === 'rejected') throw results[1].reason;
-        if (!busy) applyLatestOrders(results[1].value.orders);
+        if (busy || version!==actionVersion || editing) return;
+        applyLatestOrders(results[1].value.orders);
       }
       render();
       if (manual) message(shopError && !earningsPage ? 'Orders updated. Shop status unavailable: ' + shopError : 'Updated just now.');
@@ -456,18 +484,20 @@
     } else {
       try {
         actor = await window.KitswAuth.current();
-        if (!actor?.emailVerified) { $('#operator-banner').textContent = 'Sign in through Shop / Admin with your verified staff account.'; render(); return; }
+        if (!actor?.emailVerified) { $('#operator-banner').textContent = 'Log out and sign in with your verified shop email.'; render(); return; }
         $('#operator-email').textContent = actor.email;
-        const access = await api.me(); allowed = access.isOperator;
-        const adminLink=document.getElementById('operator-admin-link');if(adminLink)adminLink.hidden=!access.isAdmin;
+        const access = await api.me(); allowed = access.isOperator === true;
+        const adminLink=document.getElementById('operator-admin-link');if(adminLink)adminLink.hidden=!access.isAdmin||!!window.ShopContext?.external;
+        const qrLink=$('.customer-qr-link');if(qrLink){qrLink.hidden=!allowed;if(!window.ShopContext?.external)qrLink.href='shop-home.html?shop=kitsw';}
+        if(!allowed){$('#operator-banner').textContent='This account does not have access to this counter. Log out and use the assigned shop email.';render();return;}
         if (api.configuration) { const configuration = await api.configuration(); declarationMode = configuration.paymentMode === 'self_declared'; }
         const paymentCount = $('#count-payments');
         if (paymentCount) paymentCount.closest('.panel').hidden = declarationMode;
         const pendingFilter = $('[data-filter=pending]');
         if (pendingFilter) pendingFilter.hidden = declarationMode;
-        if (declarationMode) { $('.sidebar-note strong').textContent = 'Print. Prepare. Hand over.'; $('.sidebar-note p').textContent = 'Students confirm payment before new orders arrive. Declared paid means student-confirmed, not bank-verified. No payment approval step is needed.'; }
+        if (declarationMode && $('.sidebar-note strong')) { $('.sidebar-note strong').textContent = 'Print. Prepare. Hand over.'; $('.sidebar-note p').textContent = 'Students confirm payment before new orders arrive. Declared paid means student-confirmed, not bank-verified. No payment approval step is needed.'; }
         $('#operator-banner').hidden = allowed;
-        $('#operator-banner').textContent = allowed ? 'Shop workspace ready.' : 'Your student account is active, but operator access has not been assigned.';
+        $('#operator-banner').textContent = allowed ? 'Shop workspace ready.' : 'This account is not assigned to this shop.';
       } catch (error) { $('#operator-banner').textContent = error.message || 'Operator service unavailable. Server setup is required.'; }
     }
     try { await load(); } catch (error) { message(error.message); } render();
@@ -509,9 +539,11 @@
   setInterval(async () => {
     if (preview || !allowed || busy || loading || polling || document.hidden) return;
     polling = true;
+    const version=actionVersion;
     try {
       if (!earningsPage && !savingShop) await refreshShop();
       const latest = (await api.operatorOrders()).orders;
+      if(version!==actionVersion)return;
       if (editing && !busy) {
         const fresh = observeOrders(latest, false);
         if (fresh && $('#queue-updates')) { $('#queue-updates').hidden = false; $('#queue-updates').textContent = 'New orders have arrived. Finish this entry, then refresh to see them.'; }

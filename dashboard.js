@@ -387,7 +387,7 @@
     }
   }
   function showPaymentInfo(info) {
-    $('#manual-recipient').textContent = `Recipient: ${info.payee.name} | UPI ID: ${info.payee.upiId}`;
+    $('#manual-recipient').textContent = `${window.ShopContext?.profile?.name || "KITSW"} · Recipient: ${info.payee.name} | UPI ID: ${info.payee.upiId}`;
     $('#manual-amount').textContent = `Amount: ${money(info.amountPaise / 100)}`;
     $('#manual-qr').src = info.qr; $('#save-qr').href = info.qr;
     $('#manual-upi-link').href = info.uri; $('#copy-upi').dataset.upi = info.payee.upiId;
@@ -492,7 +492,7 @@
       try {
         const info = await window.OrderService.manualInstructions(orderId);
         if (paymentOrder.id !== orderId || !$('#payment-dialog').open) return;
-        $('#manual-recipient').textContent = `Expected recipient: ${info.payee.name} | UPI ID: ${info.payee.upiId}`;
+        $('#manual-recipient').textContent = `${window.ShopContext?.profile?.name || "KITSW"} · Recipient: ${info.payee.name} | UPI ID: ${info.payee.upiId}`;
         $('#manual-amount').textContent = `Amount: ${money(info.amountPaise / 100)}`;
         $('#manual-qr').src = info.qr;
         $('#save-qr').href = info.qr;
@@ -608,7 +608,7 @@
   function showServiceState() {
     configurePaymentMode();
     $('#mode-banner').hidden = Boolean(config.ordersEnabled && !config.backendUnavailable && !config.serviceUnavailable && config.paymentMode !== 'test');
-    $('#mode-banner').textContent = config.backendUnavailable || config.serviceUnavailable ? 'The shop connection is temporarily unavailable. Keep this page open: your selected files and settings stay here. We’ll reconnect automatically. Check saved orders before repeating a payment.' : config.paymentMode === 'test' ? 'PAYMENT TEST ENVIRONMENT — no real money is transferred.' : config.ordersEnabled ? 'Campus Xerox centre · Normal days 9:00 AM–5:30 PM · Exam days 8:30 AM–5:30 PM IST.' : 'Orders are not activated yet. You can prepare your print settings.';
+    $('#mode-banner').textContent = config.backendUnavailable || config.serviceUnavailable ? 'The shop connection is temporarily unavailable. Keep this page open: your selected files and settings stay here. We’ll reconnect automatically. Check saved orders before repeating a payment.' : config.paymentMode === 'test' ? 'PAYMENT TEST ENVIRONMENT — no real money is transferred.' : config.ordersEnabled && config.shop ? config.shop.name+' · '+config.shop.open+'–'+config.shop.close+' IST' : config.ordersEnabled ? 'Campus Xerox centre · Normal days 9:00 AM–5:30 PM · Exam days 8:30 AM–5:30 PM IST.' : 'Orders are not activated yet. You can prepare your print settings.';
   }
   let reconnecting = false;
   async function reconnect(force = false) {

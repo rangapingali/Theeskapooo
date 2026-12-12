@@ -30,8 +30,8 @@ test('app pages register a network-only service worker and publish all PWA asset
   assert.match(worker, /event\.respondWith\(fetch\(event\.request\)\)/);
   assert.doesNotMatch(worker, /caches\.(?:open|match|keys|delete)/);
 
-  const build = fs.readFileSync(path.join(root, 'server', 'build-web.cjs'), 'utf8');
+  const build = require('../server/public-files.cjs');
   for (const file of ['manifest.webmanifest', 'service-worker.js', 'pwa.js', 'pwa-icon-192.png', 'pwa-icon-512.png']) {
-    assert.ok(build.includes(`'${file}'`), `${file} is included in the static build`);
+    assert.ok(build.includes(file), `${file} is included in the static build`);
   }
 });

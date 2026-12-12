@@ -3,12 +3,13 @@ const {JSDOM}=require('jsdom'),fs=require('node:fs');
 const tick=()=>new Promise(r=>setImmediate(r));
 function page(name){return new JSDOM(fs.readFileSync(name+'.html','utf8'),{url:'https://example.test/'+name+'.html',runScripts:'outside-only'});}
 test('staff login gives friendly errors and retries role lookup without signing out',async()=>{
- const dom=page('staff'),w=dom.window,$=id=>w.document.getElementById(id);let user=null,failed=true;
- w.KitswAuth={current:async()=>user,login:async()=>{throw {code:'auth/invalid-credential',message:'Firebase raw internal error'}},isStaffEmail:()=>true};
- w.OrderService={me:async()=>{if(failed)throw Error('Connection interrupted');return {isOperator:true,isAdmin:true}}};
- try{w.eval(fs.readFileSync('staff.js','utf8'));await tick();$('staff-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();assert.equal($('status').textContent,'Email or password is incorrect.');
- user={email:'owner@example.test',emailVerified:true};$('staff-retry').click();await tick();assert.equal($('staff-retry').hidden,false);assert.equal($('workspaces').hidden,true);
- failed=false;$('staff-retry').click();await tick();assert.equal($('workspaces').hidden,false);assert.equal($('shop-link').hidden,false);assert.equal($('admin-link').hidden,false);assert.equal($('staff-retry').hidden,true);
+ const dom=page('kitsw-login'),w=dom.window,$=id=>w.document.getElementById(id);let user=null,failed=true;
+ w.KitswAuth={current:async()=>user,login:async()=>{if(!user)throw {code:'auth/invalid-credential'};}};
+ w.fetch=async()=>{if(failed)throw Error('Connection interrupted');return{ok:true,json:async()=>({isOperator:true})}};
+ const submit=()=> $('account-form').dispatchEvent(new w.Event('submit',{cancelable:true}));
+ try{w.eval(fs.readFileSync('account-auth.js','utf8'));await tick();submit();await tick();assert.match($('auth-status').textContent,/email or password is incorrect/i);
+ user={email:'owner@example.test',emailVerified:true,getIdToken:async()=>'token'};submit();await tick();assert.equal($('auth-retry').hidden,false);assert.equal($('continue-account').hidden,true);
+ failed=false;$('auth-retry').click();await tick();assert.equal($('continue-account').hidden,false);assert.equal($('auth-retry').hidden,true);
  }finally{w.close()}
 });
 test('admin search is safe before load; refresh failure preserves last loaded orders',async()=>{

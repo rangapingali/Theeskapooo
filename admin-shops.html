@@ -1,4 +1,11 @@
 <!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shop approvals · THEESKAPOOO</title><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="account.css"><script src="firebase-config.js" defer></script><script src="auth-service.js" defer></script><script src="account-actions.js" defer></script><script src="admin-shops.js" defer></script></head>
 <body class="account-page" data-account-view="admin"><header class="account-top"><a class="account-brand" href="admin.html"><img src="theeskapooo-logo.svg" alt="THEESKAPOOO"></a><div class="account-session"><span id="admin-email">Checking administrator…</span><button class="account-logout" data-logout type="button">Log out</button></div></header>
-<main class="account-main"><div class="page-top"><div><span class="account-kicker">Administrator only</span><h1>Shop applications and access.</h1><p>Review the owner, location, prices and UPI recipient. Email verification does not verify shop ownership or a bank recipient.</p></div><a class="button-link secondary-action" href="admin.html">Admin overview</a></div><p id="admin-shops-status" class="account-notice" role="status">Checking administrator access…</p><div class="account-tools"><button id="admin-shops-refresh" class="secondary-action" type="button">Refresh applications</button></div><div id="admin-shops-list" class="account-list"></div></main>
+<main class="account-main"><p id="admin-shops-status" role="status" class="account-notice">Checking access…</p>
+<a id="admin-login" href="admin-login.html" hidden>Admin sign in →</a>
+<div id="review-area" hidden><a class="help-link" href="admin.html">← Admin overview</a>
+<div class="page-top"><div><h1>Shop approvals</h1><p>Check the owner and UPI recipient independently before approving a shop.</p></div>
+<button id="admin-shops-refresh" class="secondary-action" type="button">Refresh</button></div>
+<label>Find a shop<input type="search" id="shop-search" placeholder="Shop name, city, owner or email"></label>
+<div id="shop-filters" class="account-filters" role="group" aria-label="Application status"></div>
+<div id="admin-shops-list" class="account-list"></div></div></main>
 <footer class="account-footer"><span>THEESKAPOOO administration</span><span>Review decisions are recorded on the server.</span></footer></body></html>

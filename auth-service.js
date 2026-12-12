@@ -2,7 +2,6 @@
 window.KitswAuth = (() => {
   let connection;
   const isCollegeEmail = email => /^[^\s@]+@kitsw\.ac\.in$/i.test(email || '');
-  const isStaffEmail = email => (email || '').trim().toLowerCase() === 'rangapingali@gmail.com';
   const configured = () => ['apiKey', 'authDomain', 'projectId', 'appId'].every(key =>
     typeof window.KITSW_FIREBASE_CONFIG?.[key] === 'string' && window.KITSW_FIREBASE_CONFIG[key].trim());
   async function connect() {
@@ -20,13 +19,13 @@ window.KitswAuth = (() => {
     })().catch(error => { connection = null; throw error; });
     return connection;
   }
-  const publicOwnerPage = () => /\/(shop-portal|shop-login|shop-signup|shop-register|shop-status|shop-home|kitsw-login|staff)\.html$/.test(window.location?.pathname||'');
+  const publicOwnerPage = () => /\/(admin-login|shop-portal|shop-login|shop-signup|shop-register|shop-status|shop-home|kitsw-login|staff)\.html$/.test(window.location?.pathname||'');
   function requireCollegeEmail(email) {
     if(publicOwnerPage() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email||''))return;
-    if (!isCollegeEmail(email) && !isStaffEmail(email)) throw { code: 'app/college-email' };
+    if (!isCollegeEmail(email)) throw { code: 'app/college-email' };
   }
   return {
-    configured, isCollegeEmail, isStaffEmail,
+    configured, isCollegeEmail,
     async current() {
       if(window.ShopContext?.guestPage)return window.ShopContext.guestUser();
       const { auth, sdk } = await connect();

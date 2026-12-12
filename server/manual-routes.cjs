@@ -11,7 +11,7 @@ module.exports = function manualRoutes(app, deps) {
   const refFor = id => { if (!idPattern.test(id)) throw fail(404, 'Order not found.'); return db.collection(paymentConfig.ordersCollection).doc(id); };
   const owned = (snapshot, uid) => { if (!snapshot.exists || snapshot.data().uid !== uid) throw fail(404, 'Order not found.'); return snapshot.data(); };
   const audit = (tx, ref, actor, action, extra = {}) => tx.create((ref.childCollection ? ref.childCollection('audit') : ref.collection('audit')).doc(), { actorUid: actor.uid, action, ...extra, at: FieldValue.serverTimestamp() });
-  app.get('/api/me', (req, res) => res.json({ isOperator: operator(req.student), isAdmin: require('./access-roles.cjs').isAdmin(req.student, env) }));
+  app.get('/api/me', (req, res) => res.json({ isOperator: operator(req.student), isAdmin: !require('./shop-context.cjs').external() && require('./access-roles.cjs').isAdmin(req.student, env) }));
   app.post('/api/orders/:id/manual-instructions', async (req, res) => {
     manualEnabled(); const ref = refFor(req.params.id); let info;
     await db.runTransaction(async tx => {
@@ -100,7 +100,8 @@ module.exports = function manualRoutes(app, deps) {
   app.post('/api/operator/orders/:id/status', async (req, res) => {
     const ref = refFor(req.params.id);
     let updated;
-    await db.runTransaction(async tx => {
+    const needsNumberPool = new Error('Counter-number reservation requires a wider transaction.');
+    const transition = async (tx, scoped) => {
       const s = await tx.get(ref); if (!s.exists) throw fail(404, 'Order not found.');
       const order = s.data();
       if (order.uid === req.student.uid) throw fail(403, 'Ask another operator to handle your own order.');
@@ -112,10 +113,17 @@ module.exports = function manualRoutes(app, deps) {
       if (['printing','ready','collected'].includes(req.body.status)) require('./payment-security.cjs').requireVerifiedPrintPayment(order,paymentConfig.mode);
       const patch = logic.statusPatch(order, req.body.status);
       if (['collected', 'cancelled'].includes(patch.status)) patch.closedMs = Date.now();
+      if (patch.closedMs && order.offlineNumber && scoped) throw needsNumberPool;
       if (patch.closedMs) await require('./offline-numbers.cjs').releaseOfflineNumber(tx,db,order,ref.id,paymentConfig.ordersCollection);
       tx.update(ref, patch); audit(tx, ref, req.student, 'status_changed', patch);
       updated = { ...order, ...patch };
-    }, ['collected','cancelled'].includes(req.body.status) ? undefined : ref);
+    };
+    // Most handovers touch one order. Only counter numbers need a cross-record transaction.
+    try { await db.runTransaction(tx=>transition(tx,true),ref); }
+    catch(error){
+      if(error!==needsNumberPool)throw error;
+      await db.runTransaction(tx=>transition(tx,false));
+    }
     if (updated.status === 'collected') {
       // Confirm the saved handover promptly; deletion failure must not look like a failed status update.
       void require('./document-cleanup.cjs').deleteOrderDocuments({ db, bucket, collection: paymentConfig.ordersCollection, orderId: ref.id })
