@@ -27,7 +27,7 @@ module.exports = function registerDrafts(app,{db,paymentConfig,publicOrder,env})
     const hash=fingerprint(input);
     await db.runTransaction(async tx=>{
       const saved=await tx.get(db.collection(paymentConfig.ordersCollection).doc(input.id));
-      if(saved.exists){if(saved.data().uid!==req.student.uid)throw fail(409,'Start a new checkout.');existingOrder=publicOrder(saved);return;}
+      if(saved.exists){if(saved.data().uid!==req.student.uid)throw fail(409,'Start a new checkout.');existingOrder=publicOrder(saved,true);return;}
       require('./shop-settings.cjs').requireOpen((await tx.get(db.collection('settings').doc('shop'))).data());
       const quota=(await tx.get(db.collection(paymentConfig.quotaCollection).doc(req.student.uid+'-'+day))).data();
       if((quota?.count||0)>=30)throw fail(429,'Daily order limit reached. Contact the shop before paying.');

@@ -5,7 +5,7 @@ const failure = (httpStatus, message) => Object.assign(new Error(message), { htt
 app.get('/api/orders', async (req, res) => {
   await require('./offline-numbers.cjs').expireOfflineOrders(db,paymentConfig.ordersCollection);
   const snapshots = await db.collection(paymentConfig.ordersCollection).where('uid', '==', req.student.uid).orderBy('createdAt', 'desc').limit(100).get();
-  res.json({ orders: snapshots.docs.map(publicOrder) });
+  res.json({ orders: snapshots.docs.map(s=>publicOrder(s,true)) });
 });
 app.post('/api/orders', async (req, res) => {
   let input; try { input = validateOrder(req.body, req.student.uid); } catch (error) { throw failure(400, error.message); }
@@ -13,7 +13,7 @@ app.post('/api/orders', async (req, res) => {
   const existing = await ref.get();
   if (existing.exists) {
     if (existing.data().uid !== req.student.uid) throw failure(409, 'Please start a new order.');
-    return res.json({ order: publicOrder(existing) });
+    return res.json({ order: publicOrder(existing,true) });
   }
   const offline = input.paymentPreference === 'offline';
   if (offline) await require('./offline-numbers.cjs').expireOfflineOrders(db,paymentConfig.ordersCollection);
@@ -65,11 +65,12 @@ app.post('/api/orders', async (req, res) => {
     if ((count.data()?.count || 0) >= 30) throw failure(429, 'Daily order limit reached. Please contact the shop.');
     const collectionSlot = offline ? null : await require('./collection-slots.cjs').allocateSlot(tx, db, Date.now(), paymentConfig.ordersCollection);
     const offlineNumber = offline ? await require('./offline-numbers.cjs').allocateOfflineNumber(tx, db, input.id, paymentConfig.ordersCollection,input.paymentAppointment.deadlineMs) : null;
-    tx.create(ref, { ...input, ...declaration, collectionSlot, offlineNumber, uid: req.student.uid, email: req.student.email, status: 'accepted', paymentStatus: declarationMode ? 'declared_paid' : 'unpaid', quoteAmountPaise: fixedAmount, pricingMode: 'fixed', createdAt: FieldValue.serverTimestamp(), reviewStatus: 'approved' });
+    const guestReceipt=req.student.guest?{guestOrder:true,collectionPin:require('node:crypto').randomInt(100000,1000000).toString()}:{};
+    tx.create(ref, { ...input, ...declaration, ...guestReceipt, shopId:require('./shop-context.cjs').current()?.profile?.id||'kitsw', collectionSlot, offlineNumber, uid: req.student.uid, email: req.student.email||'', status: 'accepted', paymentStatus: declarationMode ? 'declared_paid' : 'unpaid', quoteAmountPaise: fixedAmount, pricingMode: 'fixed', createdAt: FieldValue.serverTimestamp(), reviewStatus: 'approved' });
     if(declarationMode)tx.update(draftRef,{state:'ordered'});
     tx.set(quota, { count: (count.data()?.count || 0) + 1 });
     if (input.files.length) tx.update(sessionRef, { state: 'ordered', collection: paymentConfig.ordersCollection });
   });
-  res.status(201).json({ order: publicOrder(await ref.get()) });
+  res.status(201).json({ order: publicOrder(await ref.get(),true) });
 });
 };

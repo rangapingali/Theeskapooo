@@ -18,7 +18,7 @@
     }
     return selected.size;
   }
-  function estimate(settings, { image = false } = {}) {
+  function estimate(settings, { image = false, shopRates } = {}) {
     const s = settings;
     if (!['left-right','top-bottom'].includes(s.duplexEdge ?? 'left-right') || !['on','off'].includes(s.collate ?? 'on')) throw Error('Choose valid binding edge and copy order.');
     if (!Number.isInteger(s.copies) || s.copies < 1 || s.copies > 500) throw Error('Copies must be between 1 and 500.');
@@ -29,7 +29,7 @@
     const sheets = image
       ? Math.ceil(printedSides / (s.sides === 'double' ? 2 : 1))
       : Math.ceil(sidesPerCopy / (s.sides === 'double' ? 2 : 1)) * s.copies;
-    const rate = rates[s.size][s.colour];
+    const rate = shopRates?.[s.colour] ?? rates[s.size][s.colour];
     return { pages, printedSides, sheets, amount: rate === null ? 0 : printedSides * rate, needsQuote: rate === null || s.binding !== 'none', minutes: Math.ceil(printedSides / (s.colour === 'colour' ? 5 : 15)) + (s.binding === 'spiral' ? 5 * s.copies : 0) };
   }
   function fileError(file) {
@@ -47,10 +47,13 @@
     if (settings && settings.size !== 'A4') return 'Only A4 is available at the shop.';
     return '';
   }
-  function paymentAppointment(value, now = Date.now()) {
-    if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value.date || '') || !/^\d{2}:\d{2}$/.test(value.time || '') || value.time < '09:00' || value.time > '16:30') throw Error('Choose a payment date and time between 9:00 AM and 4:30 PM IST.');
+  function paymentAppointment(value, now = Date.now(), shopHours = root.ShopContext?.profile) {
+    const open=shopHours?.open||'09:00', close=shopHours?.close||'17:30';
+    const last=String(Number(close.slice(0,2))-1).padStart(2,'0')+close.slice(2);
+    if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value.date || '') || !/^\d{2}:\d{2}$/.test(value.time || '') || value.time < open || value.time > last) throw Error('Choose a payment time between '+open+' and '+last+' IST.');
     const startMs = Date.parse(value.date + 'T' + value.time + ':00+05:30');
     if (!Number.isFinite(startMs) || new Date(startMs + 19800000).toISOString().slice(0,10) !== value.date) throw Error('Choose a valid payment date.');
+    if(shopHours?.closedDays?.includes(new Date(startMs+19800000).getUTCDay()))throw Error('The shop is closed on that day.');
     const deadlineMs = startMs + 3600000;
     if (startMs < now) throw Error('Choose a payment time in the future.');
     return { date: value.date, time: value.time, scheduledMs: startMs, deadlineMs };

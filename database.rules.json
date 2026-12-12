@@ -2,7 +2,9 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "shopData": { "$shopId": { "orders": { ".indexOn": ["uid", "createdAt"] }, "testOrders": { ".indexOn": ["uid", "createdAt"] } } },
     "kitswApp": {
+      "shops": { ".indexOn": ["ownerUid"] },
       "orders": { ".indexOn": ["uid", "createdAt"] },
       "testOrders": { ".indexOn": ["uid", "createdAt"] }
     }

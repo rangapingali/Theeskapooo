@@ -20,17 +20,16 @@ window.KitswAuth = (() => {
     })().catch(error => { connection = null; throw error; });
     return connection;
   }
+  const publicOwnerPage = () => /\/(shop-portal|staff)\.html$/.test(window.location?.pathname||'');
   function requireCollegeEmail(email) {
+    if(publicOwnerPage() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email||''))return;
     if (!isCollegeEmail(email) && !isStaffEmail(email)) throw { code: 'app/college-email' };
   }
   return {
     configured, isCollegeEmail, isStaffEmail,
     async current() {
+      if(window.ShopContext?.guestPage)return window.ShopContext.guestUser();
       const { auth, sdk } = await connect();
-      if (auth.currentUser && !isCollegeEmail(auth.currentUser.email) && !isStaffEmail(auth.currentUser.email)) {
-        await sdk.signOut(auth);
-        return null;
-      }
       // Firebase refreshes tokens automatically. Reload only when explicitly
       // checking email verification; ordinary API requests reuse this session.
       return auth.currentUser;

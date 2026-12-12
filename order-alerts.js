@@ -31,7 +31,7 @@ window.OrderAlerts = (() => {
   function observe(uid, orders, announceDeclaration = false) {
     if (owner !== uid) {
       owner = uid; previous = new Map();
-      try { previous = new Map(JSON.parse(sessionStorage.getItem('order-alerts:' + uid) || '[]')); } catch {}
+      try { previous = new Map(JSON.parse(sessionStorage.getItem('order-alerts:' + (window.ShopContext?.id||'kitsw') + ':' + uid) || '[]')); } catch {}
     }
     const messages = [];
     for (const order of orders) {
@@ -43,7 +43,7 @@ window.OrderAlerts = (() => {
     }
     // Bound remembered statuses; do not store filenames, receipts or documents.
     previous = new Map([...previous].slice(-150));
-    try { sessionStorage.setItem('order-alerts:' + uid, JSON.stringify([...previous])); } catch {}
+    try { sessionStorage.setItem('order-alerts:' + (window.ShopContext?.id||'kitsw') + ':' + uid, JSON.stringify([...previous])); } catch {}
     if (messages.length) {
       const notice = document.querySelector('#order-alert');
       if (notice) { notice.textContent = messages.join(' '); notice.hidden = false; }

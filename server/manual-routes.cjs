@@ -49,7 +49,7 @@ module.exports = function manualRoutes(app, deps) {
       const patch={paymentStatus:'declared_paid',paymentMethod:'self_declared_upi',paymentVerification:'student_declaration',paymentDeclaredAt:FieldValue.serverTimestamp(),paymentReceivedMs:Date.now(),paymentDeclaredBy:req.student.uid,paymentReviewNote:'Student declared payment; not bank-verified'};
       tx.update(ref,patch);audit(tx,ref,req.student,'student_payment_declared',{amountPaise:order.quoteAmountPaise});updated={...order,...patch};
     },ref);
-    res.json({order:publicOrder({id:ref.id,data:()=>updated})});
+    res.json({order:publicOrder({id:ref.id,data:()=>updated},true)});
   });
   app.use('/api/operator', (req, res, next) => operator(req.student) ? next() : next(fail(403, 'This account does not have operator access. Your student account is unchanged.')));
   app.get('/api/operator/orders', async (req, res) => {
@@ -106,6 +106,7 @@ module.exports = function manualRoutes(app, deps) {
       if (order.uid === req.student.uid) throw fail(403, 'Ask another operator to handle your own order.');
       // An interrupted response must not make a confirmed status update fail on retry.
       if (req.body.status === order.status && ['printing','ready','collected','cancelled'].includes(order.status)) { updated = order; return; }
+      if(req.body.status==='collected'&&order.guestOrder){const pin=String(req.body.collectionPin||'');if(!/^\d{6}$/.test(pin)||!/^\d{6}$/.test(order.collectionPin||'')||!crypto.timingSafeEqual(Buffer.from(pin),Buffer.from(order.collectionPin)))throw fail(409,'Ask the customer for the six-digit pickup PIN on their order receipt. The PIN did not match.');}
       if (req.body.status === 'printing' && order.paymentPreference === 'offline' && req.body.studentPresent !== true) throw fail(409,'Offline documents can only be printed while the student is present.');
       if (req.body.status === 'printing' && (order.files || []).some(file => file.pageCountSource === 'manual') && req.body.pagesChecked !== true) throw fail(409, 'Check the student-entered page counts before printing.');
       if (['printing','ready','collected'].includes(req.body.status)) require('./payment-security.cjs').requireVerifiedPrintPayment(order,paymentConfig.mode);

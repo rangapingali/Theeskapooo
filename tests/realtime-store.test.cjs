@@ -1,6 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createStore, FieldValue } = require('../server/realtime-store.cjs');
+test('shop stores use separate database paths for identical order identifiers',async()=>{
+  const paths=[];
+  const options={databaseURL:'https://database.example.test',credential:{getAccessToken:async()=>({access_token:'test'})},fetchImpl:async url=>{paths.push(new URL(url).pathname);return new Response('null');}};
+  for(const shopId of [undefined,'alpha-shop','beta-shop'])await createStore({...options,shopId}).collection('orders').doc('same-order').get();
+  assert.deepEqual(paths,['/kitswApp/orders/same-order.json','/shopData/alpha-shop/orders/same-order.json','/shopData/beta-shop/orders/same-order.json']);
+  assert.throws(()=>createStore({...options,shopId:'../kitswApp'}),/namespace/);
+});
 function fixture() {
   let data = null, version = 0, conflict = false;
   const resolve = value => JSON.parse(JSON.stringify(value), (key, v) => v?.['.sv'] === 'timestamp' ? 1700000000000 : v);

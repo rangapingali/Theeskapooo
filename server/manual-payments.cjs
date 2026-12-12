@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 function fail(message) { throw Object.assign(new Error(message), { httpStatus: 409 }); }
 function isOperator(token, emails = '') {
+  const scoped = require('./shop-context.cjs').operator(token); if (scoped !== null) return scoped;
   const allowed = emails.split(',').map(email => email.trim().toLowerCase()).filter(Boolean);
   return !require('./access-roles.cjs').isRetiredOperator(token) && token?.email_verified === true && (require('./access-roles.cjs').isAdmin(token) || allowed.includes((token.email || '').toLowerCase()));
 }
@@ -17,7 +18,7 @@ function instructions(order, orderId, env) {
   if (!/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9.-]{2,64}$/.test(payee.upiId || '') || !payee.name?.trim()) fail('Payment recipient is not configured.');
   if (order.lockedAmountPaise && order.lockedAmountPaise !== order.quoteAmountPaise) fail('The quote changed after payment instructions were issued. Contact the operator.');
   const amountPaise = order.lockedAmountPaise || order.quoteAmountPaise;
-  const params = new URLSearchParams({ pa: payee.upiId, pn: payee.name, am: (amountPaise / 100).toFixed(2), cu: 'INR', tn: 'KITSW ' + orderId.slice(0,8), tr: orderId.replaceAll('-', '').slice(0,35) });
+  const params = new URLSearchParams({ pa: payee.upiId, pn: payee.name, am: (amountPaise / 100).toFixed(2), cu: 'INR', tn: (env.MERCHANT_NAME || 'THEESKAPOOO').slice(0,40) + ' ' + orderId.slice(0,8), tr: orderId.replaceAll('-', '').slice(0,35) });
   return { payee, amountPaise, uri: 'upi://pay?' + params.toString() };
 }
 function normalizeReference(reference) {

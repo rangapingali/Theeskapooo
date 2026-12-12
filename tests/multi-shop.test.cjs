@@ -1,0 +1,107 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),express=require('express');
+const {randomUUID}=require('node:crypto'),{Readable}=require('node:stream');
+const scope=require('../server/shop-context.cjs'),{authorizeIdentity}=require('../server/shop-access.cjs');
+function memory(){const records=new Map();let queue=Promise.resolve();const snap=(id,v)=>({id,exists:v!=null,data:()=>structuredClone(v)});const collection=(path,filter)=>({doc(id=randomUUID()){const r={id,path:path+'/'+id,get:async()=>snap(id,records.get(r.path)),childCollection:n=>collection(r.path+'/'+n)};return r;},where:(f,o,v)=>collection(path,[f,v]),orderBy(){return this;},limit(){return this;},async get(){return{docs:[...records].filter(([p,v])=>v&&p.startsWith(path+'/')&&p.split('/').length===path.split('/').length+1&&(!filter||v[filter[0]]===filter[1])).map(([p,v])=>snap(p.split('/').pop(),v))};}});return{records,collection,runTransaction(fn){const run=queue.then(async()=>{const copy=structuredClone(records);const result=await fn({get:async r=>snap(r.id,copy.get(r.path)),set:(r,v)=>copy.set(r.path,structuredClone(v)),create:(r,v)=>{assert.ok(!copy.has(r.path));copy.set(r.path,structuredClone(v));},update:(r,v)=>{assert.ok(copy.has(r.path));copy.set(r.path,{...copy.get(r.path),...structuredClone(v)});}});records.clear();for(const [k,v]of copy)records.set(k,v);return result;});queue=run.catch(()=>{});return run;}};}
+const application=(id='alpha-shop')=>({id,name:id,ownerName:'Shop Owner',phone:'9876543210',address:'Main Road Shop 12',city:'Warangal',state:'Telangana',pincode:'506001',open:'09:00',close:'18:30',closedDays:[],rates:{bw:3,colour:12,priority:9},upiId:id+'@bank',payeeName:id,termsAccepted:true});
+test('maintenance visits each shop with isolated storage even when another shop fails',async()=>{
+ const db=memory(),stores=new Map(),removed=[],seen=[];
+ for(const [id,status] of [['alpha-shop','active'],['beta-shop','suspended'],['pending-shop','pending']])db.records.set('shops/'+id,{...application(id),status});
+ const multi=require('../server/multi-shop.cjs').createMultiShop({db,bucket:{remove:async paths=>removed.push(...paths)},env:{},createShopStore:id=>{const s=memory();stores.set(id,s);return s;}});
+ await assert.rejects(multi.maintenance(async(shopDb,bucket)=>{const id=scope.current()?.profile.id||'kitsw';seen.push(id);if(id==='kitsw')throw Error('Temporary failure');assert.equal(shopDb,stores.get(id));await bucket.remove(['student-uploads/customer/document.pdf']);}),/maintenance pending/);
+ assert.deepEqual(seen,['kitsw','alpha-shop','beta-shop']);
+ assert.deepEqual(removed,['shops/alpha-shop/student-uploads/customer/document.pdf','shops/beta-shop/student-uploads/customer/document.pdf']);
+ assert.equal(scope.current(),undefined);
+});
+test('shop registration, guest orders, pricing, payment and documents stay isolated end to end',async()=>{
+ const db=memory(),stores=new Map(),objects=new Map();
+ const storage={check:async()=>true,upload:async(p,b)=>{if(objects.has(p)&&!objects.get(p).equals(b))throw Error('Immutable');objects.set(p,Buffer.from(b));},remove:async paths=>paths.forEach(p=>objects.delete(p)),file:p=>({getMetadata:async()=>{if(!objects.has(p))throw Error('Missing');return[{size:objects.get(p).length,contentType:'application/octet-stream',generation:'1'}];},createReadStream:()=>Readable.from([objects.get(p)])})};
+ const env={KITSW_ENABLE_ORDERS:'true',PAYMENT_MODE:'self_declared',MERCHANT_UPI_REFERENCE:'kitsw@bank',MERCHANT_UPI_ACCOUNT_NAME:'KITSW',PRINT_OPERATOR_EMAILS:'kitsw-owner@kitsw.ac.in'};
+ const multi=require('../server/multi-shop.cjs').createMultiShop({db,bucket:storage,paymentConfig:require('../server/payment-config.cjs').paymentConfiguration(env),env,createShopStore:id=>{if(!stores.has(id))stores.set(id,memory());return stores.get(id);}});
+ const guests=require('../server/guest-sessions.cjs').guestSessions(db),app=express();app.use(express.json());app.use('/api',multi.middleware);app.post('/api/guest-session',guests.start);
+ app.get('/api/config',(req,res)=>res.json({shop:multi.publicProfile()}));
+ const tokens={ownerA:{uid:'owner-a',email:'a@example.com',email_verified:true},ownerB:{uid:'owner-b',email:'b@example.com',email_verified:true},admin:{uid:'admin',email:'rangapingali@gmail.com',email_verified:true},college:{uid:'college',email:'s@kitsw.ac.in',email_verified:true},unverified:{uid:'no',email:'no@example.com',email_verified:false}};
+ app.use('/api',async(req,res,next)=>{req.student=tokens[req.get('x-user')]||await guests.identity(req);authorizeIdentity(req.student,req.path);next();});
+ require('../server/shop-registry.cjs').registerRegistry(app,{db});
+ const deps={db:multi.db,bucket:multi.bucket,paymentConfig:multi.paymentConfig,env:multi.env,publicOrder:(s,receipt)=>require('../server/public-order.cjs')({id:s.id,data:()=>{const o=s.data();return{...o,createdAt:{toDate:()=>new Date(o.createdAt)}};}},receipt),FieldValue:{serverTimestamp:()=>Date.now()}};
+ require('../server/upload-routes.cjs')(app,{...deps,inspectDocument:async()=>2});
+ for(const route of ['manual-routes','payment-drafts','order-routes'])require('../server/'+route+'.cjs')(app,deps);
+ require('../server/shop-settings.cjs').registerShop(app,{db:multi.db,isOperator:t=>require('../server/manual-payments.cjs').isOperator(t,env.PRINT_OPERATOR_EMAILS)});
+ app.use((e,req,res,next)=>res.status(e.httpStatus||500).json({error:e.message}));
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const origin='http://127.0.0.1:'+server.address().port;
+ async function request(path,{shop,user,body,cookie,bytes}={}){const r=await fetch(origin+'/api'+path+(shop?(path.includes('?')?'&':'?')+'shop='+shop:''),{method:body||bytes?'POST':'GET',headers:{...(user?{'x-user':user}:{}),...(cookie?{Cookie:cookie}:{}),'Content-Type':bytes?'application/octet-stream':'application/json',...(bytes?{'X-File-Size':String(bytes.length)}:{})},body:bytes|| (body?JSON.stringify(body):undefined)});const type=r.headers.get('content-type')||'';return{status:r.status,data:type.includes('json')?await r.json():await r.text(),cookie:r.headers.get('set-cookie')?.split(';')[0]};}
+ try {
+  assert.equal((await request('/shop-applications',{user:'unverified',body:application()})).status,403);
+  assert.equal((await request('/shop-applications',{user:'ownerA',body:application()})).status,201);
+  assert.equal((await request('/config',{shop:'alpha-shop'})).status,404);
+  assert.equal((await request('/shop-applications',{user:'ownerB',body:application()})).status,409);
+  assert.equal((await request('/admin/shops',{user:'ownerA'})).status,403);
+  assert.equal((await request('/admin/shops/alpha-shop/review',{user:'ownerA',body:{decision:'approve',version:1,revisionVersion:null}})).status,403);
+  assert.equal((await request('/admin/shops/alpha-shop/review',{user:'admin',body:{decision:'approve',version:1,revisionVersion:null}})).status,200);
+  assert.equal((await request('/shop-applications',{user:'ownerB',body:{...application('beta-shop'),rates:{bw:7,colour:20,priority:4}}})).status,201);
+  assert.equal((await request('/admin/shops/beta-shop/review',{user:'admin',body:{decision:'approve',version:1,revisionVersion:null}})).status,200);
+  const profile=(await request('/config',{shop:'alpha-shop'})).data.shop;assert.equal(profile.name,'alpha-shop');assert.equal(profile.ownerEmail,undefined);assert.equal(profile.upiId,undefined);
+  const qr=await request('/shop-qr/alpha-shop',{user:'ownerA'});assert.equal(qr.status,200);assert.match(qr.data.link,/dashboard.html\?shop=alpha-shop$/);assert.match(qr.data.qr,/^data:image\/png/);
+  assert.equal((await request('/shop-qr/alpha-shop',{user:'ownerB'})).status,404);
+  const a=await request('/guest-session',{shop:'alpha-shop',body:{}}),b=await request('/guest-session',{shop:'beta-shop',body:{}});assert.equal(a.status,200);assert.ok(a.cookie&&!a.cookie.includes(a.data.uid));assert.notEqual(a.data.uid,b.data.uid);
+  assert.equal((await request('/guest-session',{body:{}})).status,403);
+  assert.equal((await request('/orders',{cookie:a.cookie})).status,403);
+  assert.equal((await request('/shop-applications',{shop:'alpha-shop',cookie:a.cookie,body:application('evil-shop')})).status,403);
+  assert.equal((await request('/operator/orders',{shop:'alpha-shop',cookie:a.cookie})).status,403);
+  assert.equal((await request('/operator/orders',{shop:'alpha-shop',user:'ownerB'})).status,403);
+  const id=randomUUID(),fileId=randomUUID(),bytes=Buffer.from('%PDF test bytes');
+  // Deliberately reuse identifiers and the same browser across shops: storage must still separate them.
+  const ua=await request('/uploads/'+id+'/'+fileId+'?name=notes.pdf',{shop:'alpha-shop',cookie:a.cookie,bytes});assert.equal(ua.status,201,JSON.stringify(ua));
+  const ub=await request('/uploads/'+id+'/'+fileId+'?name=notes.pdf',{shop:'beta-shop',cookie:a.cookie,bytes:Buffer.from('%PDF different')});assert.equal(ub.status,201);
+  assert.ok(objects.has('shops/alpha-shop/'+ua.data.path));assert.ok(objects.has('shops/beta-shop/'+ub.data.path));
+  const input={id,shop:'campus',notes:'',pickupTime:null,paymentPreference:'online',priority:true,files:[{name:'notes.pdf',size:bytes.length,path:ua.data.path,settings:{...require('../print-core.js').defaults,pages:2}}]};
+  const draftA=await request('/payment-drafts',{shop:'alpha-shop',cookie:a.cookie,body:input});assert.equal(draftA.status,200,JSON.stringify(draftA));assert.equal(draftA.data.amountPaise,1500);assert.equal(draftA.data.payee.upiId,'alpha-shop@bank');
+  const inputB={...input,files:[{...input.files[0],path:ub.data.path,size:Buffer.byteLength('%PDF different')}]};
+  const drafts=await Promise.all(Array.from({length:8},(_,i)=>request('/payment-drafts',{shop:i%2?'alpha-shop':'beta-shop',cookie:a.cookie,body:i%2?input:inputB})));
+  drafts.forEach((d,i)=>{assert.equal(d.status,200);assert.equal(d.data.amountPaise,i%2?1500:1800);assert.equal(d.data.payee.upiId,i%2?'alpha-shop@bank':'beta-shop@bank');});
+  const oa=await request('/orders',{shop:'alpha-shop',cookie:a.cookie,body:{...input,paymentDeclared:true}});assert.equal(oa.status,201,JSON.stringify(oa));assert.match(oa.data.order.collectionPin,/^\d{6}$/);
+  const ob=await request('/orders',{shop:'beta-shop',cookie:a.cookie,body:{...inputB,paymentDeclared:true}});assert.equal(ob.status,201);assert.equal(ob.data.order.quoteAmountPaise,1800);
+  assert.equal((await request('/orders',{shop:'alpha-shop',cookie:b.cookie})).data.orders.length,0);
+  assert.equal((await request('/orders',{user:'college'})).data.orders.length,0);
+  assert.equal((await request('/operator/orders',{shop:'alpha-shop',user:'ownerA'})).data.orders.length,1);
+  assert.equal((await request('/operator/orders',{shop:'alpha-shop',user:'ownerA'})).data.orders[0].collectionPin,undefined);
+  assert.equal((await request('/operator/orders/'+id+'/files/0',{shop:'alpha-shop',user:'ownerB'})).status,403);
+  assert.equal((await request('/operator/orders/'+id+'/files/0',{shop:'alpha-shop',user:'ownerA'})).data,bytes.toString());
+  assert.equal((await request('/shop',{shop:'alpha-shop',user:'ownerA',body:{acceptingOrders:false}})).status,200);
+  assert.equal((await request('/shop',{shop:'beta-shop',cookie:b.cookie})).data.acceptingOrders,true);
+  assert.equal((await request('/operator/orders/'+id+'/status',{shop:'beta-shop',user:'ownerA',body:{status:'printing'}})).status,403);
+  for(const status of ['printing','ready'])assert.equal((await request('/operator/orders/'+id+'/status',{shop:'alpha-shop',user:'ownerA',body:{status}})).status,200);
+  assert.equal((await request('/operator/orders/'+id+'/status',{shop:'alpha-shop',user:'ownerA',body:{status:'collected',collectionPin:'000000'}})).status,409);
+  assert.equal((await request('/operator/orders/'+id+'/status',{shop:'alpha-shop',user:'ownerA',body:{status:'collected',collectionPin:oa.data.order.collectionPin}})).status,200);
+  await new Promise(r=>setTimeout(r,30));assert.equal(objects.has('shops/alpha-shop/'+ua.data.path),false);assert.equal(objects.has('shops/beta-shop/'+ub.data.path),true);
+  const list=(await request('/my-shops',{user:'ownerA'})).data.shops;assert.equal(list.length,1);
+  await request('/shop-applications',{user:'ownerA',body:{...application(),rates:{bw:9,colour:30,priority:1}}});assert.equal((await request('/config',{shop:'alpha-shop'})).data.shop.rates.bw,3);
+  assert.equal((await request('/admin/shops/alpha-shop/review',{user:'admin',body:{decision:'approve',version:1,revisionVersion:null}})).status,409);
+  assert.equal((await request('/admin/shops/alpha-shop/review',{user:'admin',body:{decision:'approve',version:1,revisionVersion:2}})).status,200);
+  assert.equal((await request('/config',{shop:'alpha-shop'})).data.shop.rates.bw,9);
+  assert.equal((await request('/admin/shops/alpha-shop/review',{user:'admin',body:{decision:'suspend',reason:'Owner requested a pause',version:2,revisionVersion:null}})).status,200);
+  assert.equal((await request('/guest-session',{shop:'alpha-shop',body:{}})).status,403);
+  assert.equal((await request('/guest-session',{shop:'alpha-shop',cookie:a.cookie,body:{}})).status,200);
+  assert.equal((await request('/orders',{shop:'alpha-shop',cookie:a.cookie})).status,200);
+  assert.equal((await request('/shop',{shop:'alpha-shop',user:'ownerA',body:{acceptingOrders:true}})).status,403);
+  assert.equal((await request('/config',{shop:'unknown-shop'})).status,404);
+ }finally{await new Promise(r=>server.close(r));}
+});
+test('shop-specific opening hours, weekly closure and slots leave KITSW rules unchanged',async()=>{
+ const p={...application(),open:'10:30',close:'20:00',closedDays:[0]},db=memory();
+ const now=Date.parse('2030-01-05T11:45:00+05:30');
+ const slot=await scope.run({profile:p},()=>db.runTransaction(tx=>require('../server/collection-slots.cjs').allocateSlot(tx,db,now)));
+ assert.equal(slot.slot,2);assert.equal(slot.startTime,'11:30');assert.equal(slot.endTime,'12:30');
+ const late=await scope.run({profile:p},()=>db.runTransaction(tx=>require('../server/collection-slots.cjs').allocateSlot(tx,db,Date.parse('2030-01-05T20:10:00+05:30'))));
+ assert.equal(late.date,'2030-01-07');assert.equal(late.slot,1);
+ assert.throws(()=>require('../print-core.js').paymentAppointment({date:'2030-01-06',time:'11:00'},now,p),/closed/);
+ assert.equal(require('../print-core.js').paymentAppointment({date:'2030-01-07',time:'19:00'},now,p).time,'19:00');
+ assert.throws(()=>require('../print-core.js').paymentAppointment({date:'2030-01-07',time:'19:01'},now,p),/19:00/);
+ assert.equal(require('../print-core.js').estimate({...require('../print-core.js').defaults,pages:2}).amount,10);
+});
+test('public shop validation rejects malformed identifiers and unsafe registration values',()=>{
+ const {validate}=require('../server/shop-registry.cjs');
+ for(const patch of [{id:'../kitswApp'},{id:'kitsw'},{rates:{bw:-2,colour:10,priority:8}},{upiId:'javascript:alert(1)'},{close:'08:00'},{closedDays:[0,1,2,3,4,5,6]},{termsAccepted:false}])assert.throws(()=>validate({...application(),...patch}));
+ assert.equal(validate({...application(),rates:{bw:1.10,colour:2.50,priority:0}}).rates.bw,1.1);
+ assert.throws(()=>authorizeIdentity({uid:'x',guest:true},'/orders'),/KITSW/);
+ assert.throws(()=>authorizeIdentity({uid:'x',email:'x@example.com',email_verified:true},'/orders'),/KITSW/);
+});

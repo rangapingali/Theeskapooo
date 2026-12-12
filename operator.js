@@ -14,7 +14,7 @@
   function observeOrders(latest, apply = true) {
     if (!Array.isArray(latest)) throw Error('The server returned an invalid order list.');
     if (!knownOrders) {
-      try { knownOrders = new Set(JSON.parse(localStorage.getItem('theeskapooo:operator-seen:' + actor.uid) || '[]')); } catch { knownOrders = new Set(); }
+      try { knownOrders = new Set(JSON.parse(localStorage.getItem('theeskapooo:operator-seen:' + (window.ShopContext?.id||'kitsw') + ':' + actor.uid) || '[]')); } catch { knownOrders = new Set(); }
     }
     const fresh = latest.filter(order => !knownOrders.has(order.id) && !['collected', 'cancelled'].includes(order.status));
     fresh.forEach(order => unreadOrders.add(order.id));
@@ -26,7 +26,7 @@
   }
   function acknowledge(order) {
     unreadOrders.delete(order.id);
-    try { localStorage.setItem('theeskapooo:operator-seen:' + actor.uid, JSON.stringify([...knownOrders || []].filter(id => !unreadOrders.has(id)).slice(-2000))); } catch {}
+    try { localStorage.setItem('theeskapooo:operator-seen:' + (window.ShopContext?.id||'kitsw') + ':' + actor.uid, JSON.stringify([...knownOrders || []].filter(id => !unreadOrders.has(id)).slice(-2000))); } catch {}
   }
   const paid = order => ['paid', 'declared_paid'].includes(order.paymentStatus);
   function largeJobThreshold(){try{return Math.min(2000,Math.max(1,Number(localStorage.getItem('theeskapooo:large-job-sides'))||20));}catch{return 20;}}
@@ -274,7 +274,7 @@
       if (unreadOrders.has(order.id)) ticketTop.append(node('span', 'NEW', 'ticket-new'));
       const ticketState = waitingOffline(order) ? 'Awaiting cash' : ({accepted:'To print',submitted:'Review order',printing:'Printing',ready:'Ready to collect',collected:'Collected',cancelled:'Cancelled'}[order.status] || order.status);
       ticketTop.append(node('span', ticketState, 'ticket-state'));
-      const ticketStudent = node('span', order.email || 'Student order', 'ticket-student');
+      const ticketStudent = node('span', order.email || 'Walk-in customer', 'ticket-student');
       const count = (order.files || []).length + (order.trendingPrints || []).length;
       const names = [...(order.files||[]).map(f=>f.name),...(order.trendingPrints||[]).map(f=>f.title)];
       const description = node('span', names.length ? names[0] + (names.length>1 ? ' + '+(names.length-1)+' more' : '') : 'Order details', 'ticket-description');
@@ -285,7 +285,7 @@
       ticket.append(ticketTop,ticketStudent,description,bottom);
       ticket.addEventListener('click',()=>selectOrder(order.id,true)); list.append(ticket);
       const card = node('article', undefined, 'panel order-card' + (order.priority ? ' priority-order' : ''));
-      if (order.priority) card.append(node('strong', 'URGENT · Priority order · ₹8 extra included', 'priority-badge'));
+      if (order.priority) card.append(node('strong', 'URGENT · Priority order · '+money(order.priorityFeePaise ?? 800)+' extra included', 'priority-badge'));
       card.dataset.orderId = order.id; card.hidden = selectedOrderId !== order.id;
       if (unreadOrders.has(order.id)) {
         card.classList.add('new-order');
@@ -300,11 +300,11 @@
       const labels = { accepted: 'New order', submitted: 'Older order', printing: 'Printing', ready: 'Ready to collect', collected: 'Collected', cancelled: 'Cancelled', unpaid: 'Unpaid', paid: 'Paid', declared_paid: 'Declared paid (student)', pending_verification: 'Payment to check', rejected: 'Payment not confirmed' };
       const top = node('div', undefined, 'order-card-top'); const heading = node('div');
       const title = node('h2', '#' + order.id.slice(0, 8).toUpperCase()); title.title = order.id; title.tabIndex = -1;
-      heading.append(title, node('p', order.email)); top.append(heading, node('span', `${labels[order.status] || order.status} / ${labels[order.paymentStatus] || order.paymentStatus}`, 'status-pill')); card.append(top);
+      heading.append(title, node('p', order.email || 'Walk-in customer')); top.append(heading, node('span', `${labels[order.status] || order.status} / ${labels[order.paymentStatus] || order.paymentStatus}`, 'status-pill')); card.append(top);
       if (order.collectionSlot) {
         const slot = order.collectionSlot;
         const badge = node('div', undefined, 'collection-slot shop-slot');
-        badge.append(node('strong', 'Slot ' + slot.slot + ' / No. ' + String(slot.number).padStart(3, '0')), node('span', slot.date + ' | ' + slot.startHour + ':00-' + slot.endHour + ':00 IST'));
+        badge.append(node('strong', 'Slot ' + slot.slot + ' / No. ' + String(slot.number).padStart(3, '0')), node('span', slot.date + ' | ' + (slot.startTime||slot.startHour+':00') + '–' + (slot.endTime||slot.endHour+':00') + ' IST'));
         card.append(badge);
       }
       card.append(node('p', count + ' item' + (count===1?'':'s') + ' · Total ' + (Number.isInteger(order.quoteAmountPaise)?money(order.quoteAmountPaise):'not available'), 'selected-order-total'));
@@ -324,7 +324,7 @@
         if (s.sides === 'double') specs.append(node('span', (s.duplexEdge || 'left-right') === 'left-right' ? 'Turn left / right' : 'Turn top / bottom'));
         if (s.copies > 1 && !image) specs.append(node('span', s.collate === 'off' ? 'Group matching sheets' : 'Complete sets'));
         row.append(specs);
-        row.append(node('strong', s.colour === 'colour' ? 'Canon G3770 · Canon PRINT · Colour' : 'KYOCERA Print · TASKalfa MZ3200i / 3212i · B&W', 'printer-destination'));
+        row.append(node('strong', window.ShopContext?.external ? 'Use your shop printer app' : s.colour === 'colour' ? 'Canon G3770 · Canon PRINT · Colour' : 'KYOCERA Print · TASKalfa MZ3200i / 3212i · B&W', 'printer-destination'));
         const canPrepare = !preview && !order.documentsDeleted && ['accepted','printing','ready'].includes(order.status) && paid(order) && order.uid !== actor.uid && !(order.paymentPreference === 'offline' && order.status === 'accepted');
         const automation = node('details', undefined, 'automation-options');
         automation.append(node('summary', 'Optional printer automation'));
@@ -355,13 +355,13 @@
         if (/\.(pdf|png)$/i.test(file.name)) {
           const instruction = 'For prepared PDF: A4 · 1 copy · All pages · 1 page per side · ' + (s.orientation || 'portrait') + ' · ' + (s.sides === 'double' ? ((s.duplexEdge || 'left-right') === 'left-right' ? 'Duplex: binding left/right' : 'Duplex: binding top/bottom') : 'Single-sided') + (s.colour === 'colour' ? ' · Colour' : ' · B&W');
           manual.append(node('strong', instruction, 'prepared-print-settings'));
-          if (s.colour === 'colour' && s.sides === 'double') row.append(node('span', 'Canon double-sided colour: turn paper over manually. Follow the Canon workflow and check both sides before marking ready.', 'manual-page-warning'));
+          if (s.colour === 'colour' && s.sides === 'double') row.append(node('span', window.ShopContext?.external ? 'Check whether your colour printer supports duplex. If not, turn sheets manually in the printer app and check both sides.' : 'Canon double-sided colour: turn paper over manually. Follow the Canon workflow and check both sides before marking ready.', 'manual-page-warning'));
           const prepared = node('button', 'Download ready-to-print PDF', 'primary-action'); prepared.disabled = !canPrepare;
           prepared.addEventListener('click', async () => { prepared.disabled = true; prepared.textContent = 'Preparing PDF…'; try { await api.download(order.id, index, 'prepared-print.pdf', true); message(instruction); } catch (error) { message(error.message); } finally { prepared.disabled = !canPrepare; prepared.textContent = 'Download ready-to-print PDF'; } });
           manual.append(prepared);
         }
         if (/\.(pdf|png)$/i.test(file.name) && navigator.share && navigator.canShare) {
-          const appName = s.colour === 'colour' ? 'Canon PRINT' : 'KYOCERA Print';
+          const appName = window.ShopContext?.external ? 'your printer app' : s.colour === 'colour' ? 'Canon PRINT' : 'KYOCERA Print';
           const share = node('button', 'Prepare for ' + appName, 'primary-action document-share');
           let send = null;
           share.disabled = !canPrepare;
@@ -390,7 +390,7 @@
             finally { print.disabled = false; print.textContent = 'Preview prepared PDF ↗'; }
           }); extra.append(print);
         }
-        row.append(extra, automation);
+        if(window.ShopContext?.external){automation.querySelectorAll('button,select').forEach(n=>n.disabled=true);automation.append(node('p','Direct automation is not configured for this shop. Use the printer-app options above.'));}row.append(extra, automation);
         content.append(row);
       });
       content.append(node('p', `Pickup: ${order.pickupTime ? new Date(order.pickupTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST' : 'When ready'}`, 'order-key-details'));
@@ -409,9 +409,11 @@
         }); actionArea.append(cash);
       }
       const next = { accepted: 'printing', printing: 'ready', ready: 'collected' }[order.status];
+      const collectionPin = next === 'collected' && order.guestOrder ? inputField(actionArea,'Customer pickup PIN (6 digits)') : null;
+      if(collectionPin){collectionPin.inputMode='numeric';collectionPin.pattern='[0-9]{6}';collectionPin.maxLength=6;collectionPin.autocomplete='off';}
       const pagesCheck = next === 'printing' && (order.files || []).some(file => file.pageCountSource === 'manual') ? checkField(actionArea, 'I checked the student-entered page counts in the documents. If they differ, contact the student before printing.') : null;
       const studentPresent = next === 'printing' && paid(order) && order.paymentPreference === 'offline' ? checkField(actionArea, 'The student is present and I matched their offline identification number before printing.') : null;
-      if (next) { const button = node('button', { printing: 'Mark printing', ready: 'Mark ready to collect', collected: 'Confirm handed over' }[next], 'primary-action status-action'); button.disabled = (next === 'collected' && !['paid','declared_paid'].includes(order.paymentStatus)) || (next === 'printing' && !['paid','declared_paid'].includes(order.paymentStatus)); button.addEventListener('click', () => { if (pagesCheck && !pagesCheck.checked) { message('Check the page counts in the downloaded documents first.'); pagesCheck.focus(); return; } if (studentPresent && !studentPresent.checked) { message('Confirm the student is present and match their offline identification number before printing.'); studentPresent.focus(); return; } if (next === 'collected' && !window.confirm('Hand over this order now? Its uploaded documents will be deleted after collection.')) return; act(order, 'status', { status: next, pagesChecked: pagesCheck?.checked === true, studentPresent: studentPresent?.checked === true }); }); actionArea.append(button); }
+      if (next) { const button = node('button', { printing: 'Mark printing', ready: 'Mark ready to collect', collected: 'Confirm handed over' }[next], 'primary-action status-action'); button.disabled = (next === 'collected' && !['paid','declared_paid'].includes(order.paymentStatus)) || (next === 'printing' && !['paid','declared_paid'].includes(order.paymentStatus)); button.addEventListener('click', () => { if (pagesCheck && !pagesCheck.checked) { message('Check the page counts in the downloaded documents first.'); pagesCheck.focus(); return; } if (studentPresent && !studentPresent.checked) { message('Confirm the student is present and match their offline identification number before printing.'); studentPresent.focus(); return; } if (next === 'collected' && !window.confirm('Hand over this order now? Its uploaded documents will be deleted after collection.')) return; act(order, 'status', { status: next, collectionPin: collectionPin?.value.trim(), pagesChecked: pagesCheck?.checked === true, studentPresent: studentPresent?.checked === true }); }); actionArea.append(button); }
       if (['submitted', 'accepted'].includes(order.status) && order.paymentStatus === 'unpaid' && !order.lockedAmountPaise && !order.providerOrderId) {
         const cancel = node('button', 'Cancel unprinted order', 'quiet');
         cancel.addEventListener('click', () => { if (window.confirm('Cancel this unprinted order? The student will see it as cancelled.')) act(order, 'status', { status: 'cancelled' }); }); actionArea.append(cancel);

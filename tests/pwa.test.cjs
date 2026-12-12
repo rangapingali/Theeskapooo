@@ -23,7 +23,7 @@ test('app pages register a network-only service worker and publish all PWA asset
   for (const file of ['index.html', 'dashboard.html', 'operator.html', 'earnings.html', 'trending.html']) {
     const html = fs.readFileSync(path.join(root, file), 'utf8');
     assert.match(html, /rel="manifest" href="manifest\.webmanifest"/, file);
-    assert.match(html, /src="pwa\.js" defer/, file);
+    assert.match(html, /src="pwa\.js(?:\?v=[^"\s]+)?" defer/, file);
   }
 
   const worker = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8');

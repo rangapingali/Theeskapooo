@@ -20,7 +20,7 @@ const merchantName = process.env.MERCHANT_NAME || 'THEESKAPOOO';
 const keyId = process.env.RAZORPAY_KEY_ID;
 const keySecret = process.env.RAZORPAY_KEY_SECRET;
 const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
-const paymentConfig = paymentConfiguration(process.env);
+let paymentConfig = paymentConfiguration(process.env);
 const paymentMode = paymentConfig.mode;
 const paymentsEnabled = paymentConfig.enabled;
 let db, bucket, adminAuth;
@@ -34,6 +34,11 @@ if (ordersEnabled) {
     console.error('Order backend configuration is incomplete. Check server Firebase credentials and private storage variables, then restart. Website remains available; orders are disabled.');
   }
 }
+const rootDb=db, rootBucket=bucket;
+const shopScope=require('./shop-context.cjs');
+const multiShop=require('./multi-shop.cjs').createMultiShop({db:rootDb,bucket:rootBucket,paymentConfig,env:process.env,createShopStore:shopId=>createStore({credential:applicationDefault(),databaseURL:process.env.FIREBASE_DATABASE_URL||DATABASE_URL,shopId})});
+db=multiShop.db;bucket=multiShop.bucket;paymentConfig=multiShop.paymentConfig;
+const guestSessions=require('./guest-sessions.cjs').guestSessions(rootDb);
 function failure(status, message) { return Object.assign(new Error(message), { httpStatus: status }); }
 app.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff'); res.set('X-Frame-Options', 'SAMEORIGIN');
@@ -50,11 +55,7 @@ async function provider(route, body) {
   if (!response.ok) throw failure(502, 'The payment provider could not complete this request. Please check order status before trying again.');
   return result;
 }
-function publicOrder(snapshot) {
-  const order = snapshot.data();
-  const paymentReceivedMs = order.paymentReceivedMs || order.paidAt?.toDate?.().getTime() || order.paymentDeclaredAt?.toDate?.().getTime() || null;
-  return { id: snapshot.id, offlineNumber: order.offlineNumber || null, paymentAppointment: order.paymentAppointment || null, cancellationReason: order.cancellationReason || '', paymentReceivedMs, priority: order.priority === true, priorityFeePaise: order.priorityFeePaise || 0, collectionSlot: order.collectionSlot || null, documentsDeleted: order.documentsDeleted === true, files: (order.files || []).map(({ path: ignored, generation: ignoredGeneration, ...file }) => file), trendingPrints: (order.trendingPrints || []).map(({ id, title, pricePaise }) => ({ id, title, pricePaise })), estimate: order.estimate, status: order.status, paymentStatus: order.paymentStatus, paymentPreference: order.paymentPreference, quoteAmountPaise: order.quoteAmountPaise, createdAt: order.createdAt.toDate().toISOString(), pickupTime: order.pickupTime, manualPayment: order.manualPayment ? { ...order.manualPayment, submittedAt: order.manualPayment.submittedAt?.toDate?.().toISOString() || null } : null, paymentMethod: order.paymentMethod || null, paymentReviewNote: order.paymentReviewNote || '' };
-}
+const publicOrder=require('./public-order.cjs');
 async function markPaid(ref, payment) {
   if (!/^pay_[a-zA-Z0-9]+$/.test(payment?.id||'')) throw failure(400,'Invalid payment identity.');
   await db.runTransaction(async tx => {
@@ -90,31 +91,39 @@ app.post('/api/payment-webhook', express.raw({ type: 'application/json', limit: 
   res.json({ received: true });
 });
 app.use(express.json({ limit: '64kb' }));
+app.use('/api', (req,res,next)=>multiShop.middleware(req,res,next));
+app.post('/api/guest-session', protection.rateLimit({limit:60}), guestSessions.start);
 const mobilePrint = require('./mobile-print.cjs')({ db, bucket, paymentConfig });
 app.post('/api/mobile-print/manifest', mobilePrint.manifest);
 app.post('/api/mobile-print/redeem', protection.uploadSlots(1), mobilePrint.redeem);
 app.post('/api/mobile-print/result', mobilePrint.result);
 require('./service-health.cjs').registerHealth(app, () => storageReady);
-app.get('/api/config', (req, res) => res.json({ ordersEnabled: ordersEnabled && storageReady, paymentsEnabled: paymentsEnabled && storageReady, serviceUnavailable: ordersEnabled && !storageReady, notificationSound: require('node:fs').existsSync(path.join(root, 'notification-voice.mp3')) ? '/notification-voice.mp3?v=voice-20261011' : null, paymentMode, merchantName, hours: { normal: '09:00-17:30', exam: '08:30-17:30', timezone: 'Asia/Kolkata' } }));
+app.get('/api/config', (req, res) => res.json({ shop:multiShop.publicProfile(), ordersEnabled: ordersEnabled && storageReady && (!shopScope.external() || shopScope.current().profile.status==='active'), paymentsEnabled: paymentConfig.enabled && storageReady && (!shopScope.external() || shopScope.current().profile.status==='active'), serviceUnavailable: ordersEnabled && !storageReady, notificationSound: require('node:fs').existsSync(path.join(root, 'notification-voice.mp3')) ? '/notification-voice.mp3?v=voice-20261011' : null, paymentMode:paymentConfig.mode, merchantName:shopScope.current()?.profile?.name||merchantName, hours: shopScope.external() ? {normal:shopScope.current().profile.open+'-'+shopScope.current().profile.close,closedDays:shopScope.current().profile.closedDays||[],timezone:'Asia/Kolkata'} : { normal: '09:00-17:30', exam: '08:30-17:30', timezone: 'Asia/Kolkata' } }));
 const counters = new Map();
 setInterval(() => { const now = Date.now(); for (const [key, value] of counters) if (value.until < now) counters.delete(key); }, 60000).unref();
 app.use('/api', async (req, res, next) => {
   if (!ordersEnabled) throw failure(503, 'Live orders are not activated. The app team must configure the server and document storage.');
   if (!backendConfigured) throw failure(503, 'The order backend needs configuration. Contact the app team.');
-  if (!storageReady && !require('./service-health.cjs').availableWithoutStorage(req.method, req.path)) throw failure(503, 'Document storage is reconnecting. Keep this page open and retry shortly.');
+  const registryPath = require('./shop-access.cjs').registryPath(req.path);
+  if (!storageReady && !registryPath && !require('./service-health.cjs').availableWithoutStorage(req.method, req.path)) throw failure(503, 'Document storage is reconnecting. Keep this page open and retry shortly.');
   const header = req.get('authorization') || '';
-  if (!header.startsWith('Bearer ') || header.length > 8192) throw failure(401, 'Please sign in again.');
-  let token; try { token = await adminAuth.verifyIdToken(header.slice(7), true); } catch { throw failure(401, 'Your session is invalid or expired. Please sign in again.'); }
-  if (!token.email_verified || (!/^[^\s@]+@kitsw\.ac\.in$/i.test(token.email || '') && !require('./access-roles.cjs').isStaff(token))) throw failure(403, 'A verified KITSW college email is required.');
+  let token;
+  if(!header && shopScope.external()) token=await guestSessions.identity(req);
+  else {
+    if (!header.startsWith('Bearer ') || header.length > 8192) throw failure(401,'Please sign in again.');
+    try {token=await adminAuth.verifyIdToken(header.slice(7),true);}catch{throw failure(401,'Your session is invalid or expired. Please sign in again.');}
+  }
+  require('./shop-access.cjs').authorizeIdentity(token,req.path);
   const now = Date.now(); const counter = counters.get(token.uid) || { count: 0, until: now + 60000 };
   if (counter.until < now) { counter.count = 0; counter.until = now + 60000; }
   counter.count++; counters.set(token.uid, counter);
   if (counter.count > 60) throw failure(429, 'Too many requests. Wait a minute and retry.');
   req.student = token; next();
 });
-require('./admin-routes.cjs')(app, {db,paymentConfig});
-require('./manual-routes.cjs')(app, { db, bucket, paymentConfig, publicOrder, FieldValue, env: process.env });
-require('./payment-drafts.cjs')(app, { db, paymentConfig, publicOrder, env: process.env });
+require('./shop-registry.cjs').registerRegistry(app,{db:rootDb});
+require('./admin-routes.cjs')(app, {db,paymentConfig,env:multiShop.env});
+require('./manual-routes.cjs')(app, { db, bucket, paymentConfig, publicOrder, FieldValue, env: multiShop.env });
+require('./payment-drafts.cjs')(app, { db, paymentConfig, publicOrder, env: multiShop.env });
 app.post('/api/operator/orders/:id/mobile-print/:index', mobilePrint.issue);
 app.use('/api/uploads', protection.uploadSlots(2));
 require('./upload-routes.cjs')(app, { db, bucket });
@@ -129,6 +138,7 @@ async function ownedOrder(req) {
   return { ref, order: snapshot.data() };
 }
 app.post('/api/orders/:id/checkout', async (req, res) => {
+  if(shopScope.external())throw failure(503,'This shop uses its own UPI or counter payment. Gateway onboarding is pending.');
   if (!paymentsEnabled || !['test','live'].includes(paymentMode)) throw failure(503, 'Use the configured manual-payment flow or pay at collection.');
   const { ref } = await ownedOrder(req);
   let stored;
@@ -158,6 +168,7 @@ app.post('/api/orders/:id/checkout', async (req, res) => {
   res.json({ keyId, providerOrderId: stored.providerOrderId, amount: stored.lockedAmountPaise, merchantName, paymentMode });
 });
 app.post('/api/orders/:id/verify-payment', async (req, res) => {
+  if(shopScope.external())throw failure(503,'Gateway verification is not configured for this shop.');
   if (!paymentsEnabled || !['test','live'].includes(paymentMode)) throw failure(503, 'Gateway payments are not activated.');
   const { ref, order } = await ownedOrder(req);
   const body = req.body;
@@ -168,7 +179,7 @@ app.post('/api/orders/:id/verify-payment', async (req, res) => {
   await markPaid(ref, payment); res.json({ status: 'paid' });
 });
 // Only these public assets are served. Never expose .env, backend code or credentials.
-const publicFiles = ['paper-preview.js','staff.html','staff.js','admin.html','admin.js','index.html','college-source.html','dashboard.html','operator.html','earnings.html','operator.js','trending.html','trending.js','manifest.webmanifest','service-worker.js','pwa.js','pwa-icon-192.png','pwa-icon-512.png','styles.css','dashboard.css','app.js','auth-service.js','firebase-config.js','print-core.js','order-service.js','dashboard.js','tech-titans.svg','kitsw-logo.jpg','theeskapooo-logo.svg','theeskapooo-icon.svg','document-pages.js','document-pages-core.js','document-pages-worker.js','order-alerts.js','notification-voice.mp3'];
+const publicFiles = ['shop-context.js','shop-portal.html','shop-portal.js','shop-portal.css','paper-preview.js','staff.html','staff.js','admin.html','admin.js','index.html','college-source.html','dashboard.html','operator.html','earnings.html','operator.js','trending.html','trending.js','manifest.webmanifest','service-worker.js','pwa.js','pwa-icon-192.png','pwa-icon-512.png','styles.css','dashboard.css','app.js','auth-service.js','firebase-config.js','print-core.js','order-service.js','dashboard.js','tech-titans.svg','kitsw-logo.jpg','theeskapooo-logo.svg','theeskapooo-icon.svg','document-pages.js','document-pages-core.js','document-pages-worker.js','order-alerts.js','notification-voice.mp3'];
 app.get('/vendor/pdfjs/LICENSE', (req,res) => res.sendFile(path.join(root,'node_modules/pdfjs-dist/LICENSE')));
 app.use('/vendor/pdfjs', express.static(path.join(root,'node_modules/pdfjs-dist/build'), { index:false }));
 for (const dir of ['cmaps','standard_fonts','wasm','iccs']) app.use('/vendor/pdfjs/' + dir, express.static(path.join(root,'node_modules/pdfjs-dist',dir), { index:false }));
@@ -197,8 +208,18 @@ if (require.main === module) {
         storageReady = ready;
         if (ready && !maintenanceStarted) {
           maintenanceStarted = true;
-          require('./document-cleanup.cjs').startCleanup({ db, bucket });
-          require('./offline-numbers.cjs').startOfflineExpiry(db);
+          const schedule=(task,interval,label)=>{
+            let busy=false;
+            const run=async()=>{if(busy)return;busy=true;try{await task();}catch{console.error(label+' pending; will retry.');}finally{busy=false;}};
+            void run();const timer=setInterval(run,interval);timer.unref();server.on('close',()=>clearInterval(timer));
+          };
+          schedule(async()=>{
+            await multiShop.maintenance((shopDb,shopBucket)=>require('./document-cleanup.cjs').cleanupDocuments({db:shopDb,bucket:shopBucket}));
+            await guestSessions.cleanup();
+          },15*60000,'Document cleanup');
+          schedule(()=>multiShop.maintenance(async shopDb=>{
+            for(const collection of ['orders','testOrders'])await require('./offline-numbers.cjs').expireOfflineOrders(shopDb,collection);
+          }),60000,'Offline expiry check');
         }
       },
       failed: error => console.error('Document storage unavailable. ' + require('./service-health.cjs').storageDiagnostic(error) + ' Orders remain disabled; retrying in 30 seconds.')

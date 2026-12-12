@@ -30,7 +30,27 @@ The email-domain check in JavaScript is user feedback, not a security boundary. 
 
 Do not publish Realtime Database or Storage with test-mode/public rules. No databases, storage buckets, or rules are deployed by this change.
 
-## Files
+## Multiple print shops
+
+KITSW remains the default site with college-email login. Other shops register at `/shop-portal.html` using a verified owner email. Customers at those shops do not need an email account.
+
+1. The owner enters the shop name, unique link name, contact phone, address, opening hours, closing days, A4 prices, UPI ID and recipient name.
+2. The platform administrator signs into the same portal and reviews the application. Check the actual shop and payment recipient before approval; email verification alone does not verify either.
+3. Once approved, the owner opens their shop dashboard and downloads their shop QR from the portal. Display that QR in the shop. It links to `/dashboard.html?shop=their-shop-name`.
+4. Customers scan, upload, choose settings and place an order using the existing online-checkbox or offline-payment workflow. Prices, payment recipient, orders, earnings, queue numbers and files belong to the selected shop.
+5. Guest customers should save the collection receipt, including the private six-digit pickup PIN. Orders remain accessible in the same browser for up to 30 days. Staff enter the customer's PIN before confirming handover. A queue number alone is not proof of ownership. Clearing cookies loses access; keep the downloaded receipt and PIN. There is no unauthenticated order lookup or automatic PIN recovery.
+
+Owner edits require fresh admin review; approved details continue operating meanwhile. Admin suspension blocks new orders but keeps existing order tracking available. Shop staff select their normal printer app from the prepared PDF share menu. Direct printer automation remains available only in the existing KITSW setup.
+
+The server validates shop selection and owner/customer access on every request. Other shops use separate `/shopData/<shopId>` database namespaces and `shops/<shopId>/student-uploads` private object prefixes. KITSW's existing records stay under `/kitswApp`. These are isolated namespaces on shared infrastructure, not separate servers. Client Firebase rules continue to deny direct reads and writes. `server/deploy-order-indexes.cjs` merges the required lookup indexes while preserving existing access rules.
+
+File retention runs for each active or suspended shop: handover deletes uploaded documents immediately, cancelled and abandoned uploads are cleaned after 24 hours, and active orders keep their files. Scheduled cleanup requires the backend to be running and resumes on startup. `npm run storage:cleanup` also covers all shops.
+
+Online checkbox confirmation is still a customer declaration, **not verified bank payment**. Each external shop uses its own UPI recipient. KITSW gateway credentials and webhooks are never reused for other shops; separate merchant onboarding is required before enabling verified gateway payments for them. No bank password, UPI PIN, service-account JSON or secret API key belongs in the shop registration form.
+
+Set `PUBLIC_APP_URL=https://theeskapooo.onrender.com` on the backend to fix the canonical QR destination, especially if adding custom domains. The owner portal checks that generated links belong to the current website. Use the same canonical website to manage and download QR codes.
+
+## Application files
 
 - `index.html`, `styles.css`, `app.js`: responsive login, registration, reset and account-status screens.
 - `auth-service.js`: replaceable Firebase adapter; pinned modular SDK loaded from Google's CDN only when configured.

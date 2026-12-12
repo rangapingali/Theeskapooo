@@ -51,7 +51,7 @@
   $('#step-next').addEventListener('click', () => setStep(checkoutStep + 1));
   function updateUnread() {
     if (!user && !demo) return;
-    const key = 'theeskapooo:read-orders:' + (user?.uid || 'preview');
+    const key = 'theeskapooo:read-orders:' + (window.ShopContext?.id||'kitsw') + ':' + (user?.uid || 'preview');
     let seen = {};
     try { seen = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch {}
     const fingerprints = Object.fromEntries(orders.map(order => [order.id, (statusNames[order.status] || order.status) + ':' + order.paymentStatus]));
@@ -315,7 +315,7 @@
       const date = value ? new Date(value + ':00+05:30') : null;
       pickupTime = date && Number.isFinite(date.getTime()) ? date.toISOString() : null;
       const time = value.split('T')[1];
-      if (!pickupTime || new Date(pickupTime) <= new Date() || time < '08:30' || time > '17:30') { tell('#summary-error', 'Choose a future pickup time between 8:30 AM and 5:30 PM IST. Before 9:00 AM is available only on exam days.'); return; }
+      if (!pickupTime || new Date(pickupTime) <= new Date() || time < (window.ShopContext?.profile?.open||'08:30') || time > (window.ShopContext?.profile?.close||'17:30')) { tell('#summary-error', 'Choose a future pickup time within this shop’s opening hours.'); return; }
     }
     if (!demo && shopAccepting !== true) { tell('#summary-error', 'The shop is busy or availability could not be checked. Please try later.'); return; }
     if (total.needsQuote) { tell('#summary-error', 'Binding is currently unavailable. Choose no binding.'); return; }
@@ -398,7 +398,7 @@
   });
   function slotCard(slot) {
     const badge = node('div', undefined, 'collection-slot');
-    badge.append(node('strong', 'Slot ' + slot.slot + ' / No. ' + String(slot.number).padStart(3, '0')), node('span', slot.date + ' | ' + slot.startHour + ':00-' + slot.endHour + ':00 IST'), node('small', 'Show this collection code at the counter. Wait for Ready to collect.'));
+    badge.append(node('strong', 'Slot ' + slot.slot + ' / No. ' + String(slot.number).padStart(3, '0')), node('span', slot.date + ' | ' + (slot.startTime||slot.startHour+':00')+'–'+(slot.endTime||slot.endHour+':00')+' IST'), node('small', 'Show this collection code at the counter. Wait for Ready to collect.'));
     return badge;
   }
   const statusNames = { submitted: 'Order placed', accepted: 'Order placed', printing: 'Order placed', ready: 'Ready to collect', collected: 'Collected', cancelled: 'Cancelled' };
@@ -409,10 +409,11 @@
     visible.forEach(order => {
       const card = node('article', undefined, 'panel order-card'); const top = node('div', undefined, 'order-card-top'); const details = node('div');
       const date = new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-      details.append(node('h2', 'Order #' + order.id.slice(0,8).toUpperCase()), node('p', `${date} IST · Campus Xerox centre${demo ? ' · DEMO' : ''}`));
+      details.append(node('h2', 'Order #' + order.id.slice(0,8).toUpperCase()), node('p', `${date} IST · ${window.ShopContext?.profile?.name||'Campus Xerox centre'}${demo ? ' · DEMO' : ''}`));
       top.append(details, node('span', statusNames[order.status] || 'Status pending', 'status-pill' + (order.status === 'ready' ? ' ready' : ''))); card.append(top);
-      if (order.priority) card.append(node('strong', 'Urgent order · ₹8 priority fee included', 'priority-badge'));
+      if (order.priority) card.append(node('strong', 'Urgent order · '+money((order.priorityFeePaise ?? 800)/100)+' priority fee included', 'priority-badge'));
       if (order.collectionSlot) card.append(slotCard(order.collectionSlot));
+      if(order.collectionPin)card.append(node('p','Private pickup PIN: '+order.collectionPin+' · Share only with the shop at collection.','collection-slot'));
       if (order.status === 'cancelled' && order.cancellationReason) card.append(node('p',order.cancellationReason,'notice'));
       if (order.offlineNumber) {
         const badge = node('div',undefined,'collection-slot');
@@ -429,7 +430,16 @@
       amount.append(node('strong', money(quoted ? order.quoteAmountPaise / 100 : order.estimate.amount) + (!quoted && order.estimate.needsQuote ? ' + quote' : '')), node('small', `${quoted ? 'Order total' : 'Legacy order - contact the shop'} - ${paymentLabel}`)); bottom.append(amount);
       if (order.paymentReviewNote && order.paymentStatus === 'rejected') card.append(node('p', order.paymentReviewNote, 'inline-message'));
       if (!order.offlineNumber && !['paid','declared_paid', ...(declarationMode() ? [] : ['pending_verification'])].includes(order.paymentStatus) && !['cancelled','collected'].includes(order.status)) { const pay = node('button', order.paymentStatus === 'pending_verification' ? 'Confirm payment' : order.paymentStatus === 'rejected' ? 'Review payment details' : 'Pay online ↗', 'secondary-action'); pay.addEventListener('click', () => openPayment(order)); bottom.append(pay); }
-      card.append(bottom); list.append(card);
+      card.append(bottom);
+      if(window.ShopContext?.guestPage){
+        const save=node('button','Save collection code','secondary-action');save.addEventListener('click',()=>{
+          const p=window.ShopContext.profile;
+          const code=order.offlineNumber?'Offline ID '+order.offlineNumber:order.collectionSlot?'Slot '+order.collectionSlot.slot+' / No. '+order.collectionSlot.number+' / '+order.collectionSlot.date:order.id;
+          const text=[p.name,p.address+', '+p.city,'Shop phone: '+p.phone,'Collection code: '+code,'Order ID: '+order.id,'Private pickup PIN: '+(order.collectionPin||'Not required'),'Order total: '+money(order.quoteAmountPaise/100),'Status when saved: '+(statusNames[order.status]||order.status),'Check My orders in the same browser for updates. This receipt is not bank payment verification.'].join('\n');
+          const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'})),a=node('a');a.href=url;a.download='collection-'+order.id.slice(0,8)+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        });card.append(save);
+      }
+      list.append(card);
     });
   }
   let refreshingOrders = false;
@@ -536,9 +546,10 @@
   });
   $('#dashboard-signout').addEventListener('click', async () => {
     if (working) return;
-    try { if (!demo) await window.KitswAuth.logout(); location.assign('index.html'); } catch { tell('#global-message', 'Sign-out failed. Please try again.'); }
+    try { if (!demo) await window.KitswAuth.logout(); location.assign(window.ShopContext?.url('index.html')||'index.html'); } catch { tell('#global-message', 'Sign-out failed. Please try again.'); }
   });
   async function start() {
+    window.ShopContext?.applyPricing?.();
     configurePaymentMode();
     $('#place-order').textContent = demo ? 'Create preview order →' : 'Place order →';
     if (demo) {
@@ -548,8 +559,9 @@
     } else {
       try {
         user = await window.KitswAuth.current();
-        if (!user?.emailVerified || !window.KitswAuth.isCollegeEmail(user.email)) { location.replace('index.html'); return; }
-        $('#student-email').textContent = user.email;
+        if (!user?.emailVerified || (!window.ShopContext?.external && !window.KitswAuth.isCollegeEmail(user.email))) { location.replace(window.ShopContext?.url('index.html')||'index.html'); return; }
+        $('#student-email').textContent = user.isGuest ? 'Private guest session' : user.email;
+        if(user.isGuest)$('#dashboard-signout').hidden=true;
         config = await window.OrderService.configuration();
         configurePaymentMode();
         window.OrderAlerts?.setup(config.notificationSound);
@@ -617,5 +629,5 @@
   window.addEventListener('focus', () => reconnect());
   window.addEventListener('beforeunload', event => { if (working || files.length) { event.preventDefault(); event.returnValue = ''; } });
   // Refresh server state while My orders is visible; the client never invents progress.
-  start();
+  (window.ShopContext?.ready||Promise.resolve()).then(start).catch(error=>{tell('#global-message',error.message);});
 })();

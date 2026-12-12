@@ -14,8 +14,9 @@ function hydrate(value, name = '') {
   return value;
 }
 function snapshot(ref, value) { return { id: ref.id, exists: value != null, data: () => value == null ? undefined : hydrate(structuredClone(value)) }; }
-function createStore({ credential, databaseURL = DATABASE_URL, fetchImpl = fetch }) {
-  const base = databaseURL.replace(/\/$/, '') + '/kitswApp';
+function createStore({ credential, databaseURL = DATABASE_URL, fetchImpl = fetch, shopId }) {
+  if (shopId !== undefined && !/^[a-z][a-z0-9-]{2,39}$/.test(shopId)) throw Error('Invalid shop namespace');
+  const base = databaseURL.replace(/\/$/, '') + (shopId ? '/shopData/' + shopId : '/kitswApp');
   async function request(path, options = {}, query = '') {
     const token = await credential.getAccessToken();
     const response = await fetchImpl(base + (path ? '/' + path : '') + '.json' + query, {

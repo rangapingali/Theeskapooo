@@ -1,6 +1,7 @@
 const core = require('../print-core.js');
 const idPattern = /^[a-f0-9-]{36}$/;
 function validateOrder(body, uid) {
+  const shopProfile=require('./shop-context.cjs').current()?.profile;
   if (!body || !idPattern.test(body.id || '') || body.shop !== 'campus' || !['offline','online'].includes(body.paymentPreference)) throw Error('Invalid order details.');
   if (!Array.isArray(body.files) || body.files.length > 10) throw Error('Choose up to 10 documents.');
   const trendingPrintIds = body.trendingPrintIds === undefined ? [] : body.trendingPrintIds;
@@ -22,7 +23,7 @@ function validateOrder(body, uid) {
     if (!s || typeof s.range !== 'string' || s.range.length > 200) throw Error('Invalid page range.');
     const settings = Object.fromEntries(Object.keys(core.defaults).map(key => [key, ['duplexEdge','collate'].includes(key) && s[key] === undefined ? core.defaults[key] : s[key]]));
     const shopError = core.shopFileError(file, settings); if (shopError) throw Error(shopError);
-    const result = core.estimate(settings, { image: core.isImageFile(file.name) });
+    const result = core.estimate(settings, { image: core.isImageFile(file.name), shopRates: require('./shop-context.cjs').current()?.profile?.rates });
     ['amount','sheets','printedSides','minutes'].forEach(key => estimate[key] += result[key]);
     estimate.needsQuote ||= result.needsQuote;
     return { name: file.name, size: file.size, path: file.path, settings };
@@ -33,12 +34,12 @@ function validateOrder(body, uid) {
     const date = new Date(body.pickupTime);
     if (!Number.isFinite(date.getTime()) || date <= new Date()) throw Error('Pickup time must be in the future.');
     const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
-    if (time < '08:30' || time > '17:30') throw Error('Pickup must be within shop hours; before 9 AM is available only on exam days.');
+    if (time < (shopProfile?.open||'08:30') || time > (shopProfile?.close||'17:30') || shopProfile?.closedDays?.includes(new Date(date.getTime()+19800000).getUTCDay())) throw Error('Choose pickup during this shop’s opening hours.');
     pickupTime = date.toISOString();
   }
   const priority = body.priority === true;
-  const paymentAppointment = body.paymentPreference === 'offline' ? core.paymentAppointment(body.paymentAppointment) : null;
-  const priorityFeePaise = priority ? core.priorityFee * 100 : 0;
+  const paymentAppointment = body.paymentPreference === 'offline' ? core.paymentAppointment(body.paymentAppointment,Date.now(),shopProfile) : null;
+  const priorityFeePaise = priority ? Math.round((require('./shop-context.cjs').current()?.profile?.rates?.priority ?? core.priorityFee) * 100) : 0;
   estimate.amount += priorityFeePaise / 100;
   return { id: body.id, files, trendingPrintIds, trendingPrints: [], estimate, priority, priorityFeePaise, notes: body.notes, pickupTime, paymentAppointment, shop: 'campus', paymentPreference: body.paymentPreference };
 }

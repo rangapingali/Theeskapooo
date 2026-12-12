@@ -1,4 +1,6 @@
 window.OrderService = (() => {
+  const shopUrl=path=>window.ShopContext?.api(path)||path;
+  const authHeaders=async user=>user.isGuest?{}:{Authorization:'Bearer '+await user.getIdToken()};
   async function readResponse(response, fallback) {
     const data = await response.json().catch(() => null);
     if (!response.ok) throw Error(data?.error || fallback);
@@ -11,8 +13,8 @@ window.OrderService = (() => {
     if (!user?.emailVerified) throw Error('Sign in with a verified college email to continue.');
     const token = await user.getIdToken();
     let response;
-    try { response = await fetch('/api' + path, {
-      cache: 'no-store', ...options, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    try { response = await fetch(shopUrl('/api' + path), {
+      cache: 'no-store', ...options, headers: { 'Content-Type': 'application/json', ...(user.isGuest?{}:{Authorization:`Bearer ${token}`}) },
       signal: AbortSignal.timeout(30000)
     }); } catch { throw Error('Connection interrupted. Your saved orders are safe. Reconnect and refresh before repeating an order or payment.'); }
     return readResponse(response, 'The order service is unavailable. Please try again later.');
@@ -20,7 +22,7 @@ window.OrderService = (() => {
   async function configuration() {
     const unavailable = { ordersEnabled: false, paymentsEnabled: false, backendUnavailable: true };
     try {
-      const response = await fetch('/api/config', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+      const response = await fetch(shopUrl('/api/config'), { cache: 'no-store', signal: AbortSignal.timeout(10000) });
       if (!response.ok) return unavailable;
       const config = await response.json();
       return typeof config.ordersEnabled === 'boolean' ? config : unavailable;
@@ -34,8 +36,8 @@ window.OrderService = (() => {
       const item = files[i];
       onProgress(i + 1, files.length, 0);
       let response;
-      try { response = await fetch('/api/uploads/' + encodeURIComponent(orderId) + '/' + encodeURIComponent(item.id) + '?name=' + encodeURIComponent(item.file.name), {
-        method: 'POST', headers: { Authorization: 'Bearer ' + await user.getIdToken(), 'Content-Type': 'application/octet-stream', 'X-File-Size': String(item.file.size) },
+      try { response = await fetch(shopUrl('/api/uploads/' + encodeURIComponent(orderId) + '/' + encodeURIComponent(item.id) + '?name=' + encodeURIComponent(item.file.name)), {
+        method: 'POST', headers: { ...await authHeaders(user), 'Content-Type': 'application/octet-stream', 'X-File-Size': String(item.file.size) },
         body: item.file, signal: AbortSignal.timeout(120000)
       }); } catch { throw Error('Upload connection interrupted. Your files and settings stay here. Retry to continue the same checkout.'); }
       const data = await readResponse(response, 'Document upload failed. Please retry.');
@@ -80,7 +82,7 @@ window.OrderService = (() => {
   async function documentBlob(orderId, index, printPreview = false, prepared = false) {
     const user = await window.KitswAuth.current();
     if (!user?.emailVerified) throw Error('Sign in with your operator account first.');
-    const response = await fetch('/api/operator/orders/' + encodeURIComponent(orderId) + '/files/' + index + (prepared ? '?prepared=1' : printPreview ? '?printPreview=1' : ''), {
+    const response = await fetch(shopUrl('/api/operator/orders/' + encodeURIComponent(orderId) + '/files/' + index + (prepared ? '?prepared=1' : printPreview ? '?printPreview=1' : '')), {
       headers: { Authorization: 'Bearer ' + await user.getIdToken() }, cache: 'no-store', signal: AbortSignal.timeout(120000)
     });
     if (!response.ok) { const data = await response.json().catch(() => null); throw Error(data?.error || 'Document could not be opened. It may have been deleted after collection; refresh the order.'); }

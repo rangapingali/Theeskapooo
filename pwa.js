@@ -38,7 +38,7 @@ window.AppNotifications = (() => {
     if (!enabled || !supported || Notification.permission !== 'granted') return;
     try {
       const registration = await navigator.serviceWorker?.getRegistration();
-      const options = { body, tag, icon: '/pwa-icon-192.png', data: { page } };
+      const options = { body, tag:tag+':'+(window.ShopContext?.id||'kitsw'), icon: '/pwa-icon-192.png', data: { page, shop:window.ShopContext?.id||'kitsw' } };
       if (registration?.active) await registration.showNotification(title, options);
       else { const notice = new Notification(title, options); notice.onclick = () => { window.focus(); notice.close(); }; }
     } catch { /* In-app notices remain available when the OS blocks notifications. */ }

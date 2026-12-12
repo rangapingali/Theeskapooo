@@ -10,10 +10,16 @@ const { DATABASE_URL } = require('./realtime-store.cjs');
   const rules = await current.json();
   if (rules.rules?.['.read'] !== false || rules.rules?.['.write'] !== false) throw Error('Unexpected database authorization rules; review before changing indexes.');
   const app = rules.rules.kitswApp ||= {};
+  const tenant = (rules.rules.shopData ||= {})['$shopId'] ||= {};
+  const shops = app.shops ||= {};
+  const shopIndexes = shops['.indexOn'] || [];
+  shops['.indexOn'] = [...new Set([...(Array.isArray(shopIndexes) ? shopIndexes : [shopIndexes]), 'ownerUid'])];
+  for (const namespace of [app,tenant]) {
   for (const collection of ['orders','testOrders']) {
-    const node = app[collection] ||= {};
+    const node = namespace[collection] ||= {};
     const existing = node['.indexOn'] || [];
     node['.indexOn'] = [...new Set([...(Array.isArray(existing) ? existing : [existing]), 'uid', 'createdAt'])];
+  }
   }
   const saved = await fetch(base + '/.settings/rules.json', { method: 'PUT', headers, body: JSON.stringify(rules), signal: AbortSignal.timeout(20000) });
   if (!saved.ok) throw Error('Index update failed (HTTP ' + saved.status + ').');
