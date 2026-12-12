@@ -35,8 +35,16 @@
       const current = Number(button.dataset.checkoutStep) === checkoutStep;
       if (current) button.setAttribute('aria-current', 'step'); else button.removeAttribute('aria-current');
     });
+    $('#new-view .page-heading p:not(.eyebrow)').textContent = [
+      'Choose your files or a quick print to get started.',
+      files.length ? 'Adjust your print settings and choose how to pay.' : 'Choose your pickup and payment preferences.',
+      'Check your items, collection details and total.'
+    ][checkoutStep - 1];
+    if (checkoutStep === 3) reviewRoute();
+    $('#settings-empty').textContent = selectedTrendingPrintIds.size ? 'Your quick prints are ready. Choose how to pay below.' : 'Add a document in step 1 to choose its print settings.';
     $('.order-layout').dataset.currentStep = checkoutStep;
     $(checkoutStep === 2 ? '#settings-files-host' : '#document-files-host').append($('#file-list'));
+    tell('#step-warning', checkoutStep === 2 ? $('#summary-error').textContent : '');
     $('#step-back').hidden = checkoutStep === 1;
     $('#step-next').hidden = checkoutStep === 3;
     $('#step-next').textContent = checkoutStep === 1 ? 'Print settings →' : 'Review & payment →';
@@ -65,7 +73,15 @@
     $('#order-count').setAttribute('aria-label', count + ' unread order updates');
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) updateUnread(); });
+  function showPlacedOrder() {
+    checkoutStep = 1;
+    filter = 'all';
+    document.querySelectorAll('[data-filter]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
+    setView('orders');
+    renderOrders();
+  }
   function setView(view) {
+    document.documentElement.scrollTop = 0;
     for (const name of ['new','orders','guide']) $(`#${name}-view`).hidden = name !== view;
     document.querySelectorAll('[data-view]').forEach(button => { const active = button.dataset.view === view; button.classList.toggle('active', active); if (active) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current'); });
     $('#breadcrumb-current').textContent = { new: 'New print order', orders: 'My orders', guide: 'Printing guide' }[view];
@@ -83,6 +99,8 @@
   }
   function showRelevantSettings(item) {
     $('#duplex-edge-label').hidden = item?.settings.sides !== 'double';
+    $('#colour-hint').hidden = !item?.image;
+    $('#colour').querySelector('[value=colour]').disabled = Boolean(item?.image);
     $('#collate-label').hidden = !item || item.image || item.settings.copies < 2;
   }
   fields.forEach(key => {
@@ -115,12 +133,13 @@
     window.PaperPreview?.update(item);
   }
   function renderFiles() {
+    $('#apply-all').hidden = files.length < 2;
     const list = $('#file-list'); list.replaceChildren();
     files.forEach(item => {
       const row = node('div', undefined, 'file-row' + (item.id === selected ? ' selected' : ''));
       row.append(node('span', item.file.name.split('.').pop().toUpperCase(), 'file-symbol'));
       const pick = node('button', undefined, 'file-pick'); pick.type = 'button'; pick.disabled = working;
-      const pageLabel = item.counting ? 'Counting pages...' : item.countError ? 'Cannot read file' : item.manualPages ? (item.settings.pages ? item.settings.pages + ' pages · entered by you' : 'Set pages in step 2') : item.settings.pages + ' pages · counted automatically';
+      const pageLabel = item.counting ? 'Counting pages...' : item.countError ? 'Cannot read file' : item.manualPages ? (item.settings.pages ? item.settings.pages + ' pages · entered by you' : 'Set pages in step 2') : item.settings.pages + (item.settings.pages === 1 ? ' page' : ' pages');
       pick.append(node('strong', item.file.name), node('small', `${(item.file.size / 1024).toFixed(1)} KB · ${pageLabel} · ${item.settings.copies} cop${item.settings.copies === 1 ? 'y' : 'ies'}`));
       pick.addEventListener('click', () => { chooseFile(item.id); setStep(2); });
       const remove = node('button', '×', 'remove-file'); remove.type = 'button'; remove.disabled = working; remove.setAttribute('aria-label', `Remove ${item.file.name}`);
@@ -192,7 +211,7 @@
   }
   function renderTrendingPrints() {
     const list = $('#trending-print-list'); list.replaceChildren();
-    if (!trendingPrints.length) { list.append(node('p', 'No trending quick prints are available right now.', 'empty-orders')); return; }
+    if (!trendingPrints.length) { list.append(node('p', 'No quick prints available today.', 'microcopy')); return; }
     trendingPrints.forEach(item => {
       const label = node('label', undefined, 'trending-print-choice');
       const checkbox = node('input'); checkbox.type = 'checkbox'; checkbox.checked = selectedTrendingPrintIds.has(item.id); checkbox.disabled = working || (!checkbox.checked && files.length + selectedTrendingPrintIds.size >= 10);
@@ -227,11 +246,27 @@
     } catch (error) { tell('#trending-print-feedback', 'Quick prints could not be loaded: ' + (error.message || 'Use Check connection to retry.')); }
     renderTrendingPrints(); updateSummary();
   }
+  function reviewRoute() {
+    $('#review-shop').textContent = window.ShopContext?.profile?.name || 'KITSW campus';
+    const slot = appointmentInput();
+    const visit = slot.date && slot.time ? slot.date + ' at ' + slot.time + ' IST' : 'Choose a visit time in settings';
+    const pickup = $('#pickup').value === 'later' ? ($('#pickup-time').value.replace('T', ' ') || 'Choose a pickup time in settings') : 'Collect when ready';
+    $('#review-method').textContent = offlinePayment() ? 'Pay at the shop · ' + visit : 'Online payment · ' + pickup;
+  }
+  $('#edit-review').addEventListener('click', () => setStep(2));
   function updateSummary() {
+    reviewRoute();
     window.PaperPreview?.update(files.find(file => file.id === selected));
     const list = $('#summary-files'); list.replaceChildren(); let error = '';
     files.forEach(item => {
-      const row = node('p'); row.append(node('span', item.file.name));
+      const row = node('p'), label = node('span', item.file.name);
+      const { copies, colour, sides, orientation, range, layout } = item.settings;
+      label.append(node('small', [
+        copies + (copies === 1 ? ' copy' : ' copies'), colour === 'bw' ? 'B&W' : 'Colour',
+        sides === 'double' ? 'Double-sided' : 'Single-sided', orientation,
+        range ? 'Pages ' + range : 'All pages', layout > 1 ? layout + ' per side' : ''
+      ].filter(Boolean).join(' · ')));
+      row.append(label);
       try { if (item.counting || item.countError) throw Error(item.countError || 'Counting pages...'); const result = core.estimate(item.settings, { image: item.image }); row.append(node('span', result.needsQuote && !result.amount ? 'Quote required' : money(result.amount) + (result.needsQuote ? ' + quote' : ''))); }
       catch (e) { error = `${item.file.name}: ${e.message}`; row.append(node('span', 'Check settings')); }
       list.append(row);
@@ -268,8 +303,10 @@
     if (!reason && !$('#review-confirm').checked) reason = 'Tick “I have checked my files and print settings” above to continue.';
     $('#place-order').disabled = Boolean(reason);
     $('#place-order').textContent = working ? 'Preparing checkout…' : demo ? 'Create preview order →' : offlinePayment() ? 'Place offline order →' : declarationMode() ? 'Continue to payment →' : 'Place order →';
-    tell('#checkout-status', reason);
+    tell('#checkout-status', reason === error ? '' : reason);
+    tell('#step-warning', checkoutStep === 2 && error ? error : '');
     $('#retry-connection').hidden = demo || Boolean(user && config.ordersEnabled && shopAccepting !== null && (!declarationMode() || config.paymentsEnabled));
+    $('.step-actions').classList.toggle('has-items', Boolean(files.length || selectedTrendingPrintIds.size));
     $('#step-total').textContent = (files.length || selectedTrendingPrintIds.size) ? $('#total-price').textContent : '';
     renderFiles();
   }
@@ -357,7 +394,7 @@
         placedOrder = (await window.OrderService.create(input)).order;
         tell('#orders-message', 'Your fixed-price order is placed. Track printing and collection here.');
       }
-      files = []; selected = null; selectedTrendingPrintIds.clear(); pendingSubmission = null; $('#urgent-order').checked = false; $('#review-confirm').checked = false; $('#notes').value = ''; $('#upload-progress').textContent = ''; chooseFile(null); renderTrendingPrints(); setView('orders');
+      files = []; selected = null; selectedTrendingPrintIds.clear(); pendingSubmission = null; $('#urgent-order').checked = false; $('#review-confirm').checked = false; $('#notes').value = ''; $('#upload-progress').textContent = ''; chooseFile(null); renderTrendingPrints(); showPlacedOrder();
       if (placedOrder) openPayment(placedOrder);
     } catch (error) { const message = error.message || 'Order submission failed. Retry to check or complete the same order.'; tell('#checkout-error', message); $('#upload-progress').textContent = ''; }
     finally { lock(false); }
@@ -370,9 +407,8 @@
     $('#urgent-order').checked = false; $('#review-confirm').checked = false;
     $('#notes').value = ''; $('#upload-progress').textContent = '';
     chooseFile(null); renderTrendingPrints(); updateSummary();
-    checkoutStep = 1; // Reset the next order after the current save releases its controls.
     tell('#orders-message', order.offlineNumber ? 'Offline order placed. Show your identification number at the shop, pay during your visit, and stay while your documents are printed.' : 'Order placed. Payment recorded from your confirmation; no recipient approval is needed.');
-    setView('orders'); renderOrders();
+    showPlacedOrder();
   }
   function configureDeclarationForm() {
     const enabled = declarationMode();
@@ -409,7 +445,7 @@
     visible.forEach(order => {
       const card = node('article', undefined, 'panel order-card'); const top = node('div', undefined, 'order-card-top'); const details = node('div');
       const date = new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-      details.append(node('h2', 'Order #' + order.id.slice(0,8).toUpperCase()), node('p', `${date} IST · ${window.ShopContext?.profile?.name||'Campus Xerox centre'}${demo ? ' · DEMO' : ''}`));
+      details.append(node('h2', 'Order #' + (demo ? order.id.slice(-8) : order.id.slice(0,8)).toUpperCase()), node('p', `${date} IST · ${window.ShopContext?.profile?.name||'Campus Xerox centre'}${demo ? ' · DEMO' : ''}`));
       top.append(details, node('span', statusNames[order.status] || 'Status pending', 'status-pill' + (order.status === 'ready' ? ' ready' : ''))); card.append(top);
       if (order.priority) card.append(node('strong', 'Urgent order · '+money((order.priorityFeePaise ?? 800)/100)+' priority fee included', 'priority-badge'));
       if (order.collectionSlot) card.append(slotCard(order.collectionSlot));
@@ -554,7 +590,7 @@
     $('#place-order').textContent = demo ? 'Create preview order →' : 'Place order →';
     if (demo) {
       $('#student-email').textContent = 'Student preview'; $('#dashboard-signout').textContent = 'Back to login';
-      $('#mode-banner').textContent = 'PREVIEW MODE · Files stay on this device. Orders are examples held in memory, not sent to the shop. No real payments.';
+      $('#mode-banner').textContent = 'PREVIEW · Try placing an order. Files stay here and no payment is taken.';
       orders = [{ id: 'PREVIEW-KITS-1042', createdAt: new Date().toISOString(), status: 'ready', paymentStatus: 'unpaid', paymentPreference: 'offline', quoteAmountPaise: 6000, estimate: { amount: 60, needsQuote: false }, files: [{ name: 'Example assignment.pdf', settings: { ...core.defaults, pages: 12 } }] }];
     } else {
       try {

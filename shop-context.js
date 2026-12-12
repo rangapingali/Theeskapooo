@@ -39,7 +39,7 @@ window.ShopContext=(()=>{
   state.applyPricing();
   if(!guestPage){address.textContent='Order desk · '+p.city;return;}
   const phone=document.createElement('a');phone.href='tel:+'+(p.phone.length===10?'91':'')+p.phone;phone.textContent='Contact shop: '+p.phone;banner.append(phone);
-  document.querySelectorAll('.estimate-note').forEach(n=>n.textContent='₹'+p.rates.bw+' B&W / ₹'+p.rates.colour+' colour per printed side.');
+  document.querySelectorAll('.estimate-note, #guide-rates').forEach(n=>n.textContent='₹'+p.rates.bw+' B&W / ₹'+p.rates.colour+' colour per printed side.');
   const priority=document.querySelector('#priority-summary');if(priority)priority.textContent='Priority fee: ₹'+p.rates.priority;
   const urgent=document.querySelector('#urgent-order')?.closest('label');if(urgent)urgent.querySelectorAll('span,small,strong').forEach(n=>{if(!n.children.length)n.textContent=n.textContent.replace(/₹8/g,'₹'+p.rates.priority);});
   const time=document.querySelector('#payment-time');if(time){time.min=p.open;time.max=String(Number(p.close.slice(0,2))-1).padStart(2,'0')+p.close.slice(2);}

@@ -35,8 +35,8 @@ function setMode(next, focus = true) {
   message('');
   const register = mode === 'register';
   const reset = mode === 'reset';
-  $('#login-title').textContent = register ? 'Create your account.' : reset ? 'Forgot your password?' : 'Welcome back.';
-  $('.login-subtitle').textContent = register ? 'Use your college email.' : reset ? 'We will email a reset link.' : 'Sign in to prepare your print order.';
+  $('#login-title').textContent = register ? 'Create your account' : reset ? 'Forgot your password?' : 'Welcome back';
+  $('.login-subtitle').textContent = register ? 'Use your college email.' : reset ? 'We will email a reset link.' : 'Sign in to your student account.';
   $('#password-fields').hidden = reset;
   password.disabled = reset;
   password.autocomplete = register ? 'new-password' : 'current-password';
@@ -45,6 +45,8 @@ function setMode(next, focus = true) {
   $('#confirm-fields').hidden = !register;
   confirmPassword.disabled = !register;
   $('.form-options').hidden = mode !== 'login';
+  $('.auth-tabs').hidden = reset;
+  $('#service-note').hidden = auth.configured() && mode !== 'login';
   $('#back-login').hidden = !reset;
   $('#submit-button').textContent = register ? 'Create account' : reset ? 'Send reset link' : 'Log in';
   tabs.forEach(tab => tab.setAttribute('aria-pressed', String(tab.dataset.mode === mode)));
@@ -96,6 +98,7 @@ function showAccount(user) {
   $('.auth-tabs').hidden = true;
   $('#back-login').hidden = true;
   $('#account-panel').hidden = false;
+  $('#service-note').hidden = true;
   if (!auth.isCollegeEmail(user.email)) {
     $('#login-title').textContent='Staff account signed in';
     $('.login-subtitle').textContent='Use staff access below, or log out to sign in as a student.';
@@ -191,7 +194,7 @@ $('#sign-out').addEventListener('click', async () => {
 });
 setMode('login', false);
 if (auth.configured()) {
-  $('#service-note').textContent = 'Use your Xerox app password, not your college password.';
+  $('#service-note').textContent = 'Use the password you created for THEESKAPOOO.';
   perform(async () => {
     const user = await auth.current();
     message('');

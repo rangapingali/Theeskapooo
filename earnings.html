@@ -4,26 +4,26 @@
   <meta charset="UTF-8">
   <link rel="icon" type="image/svg+xml" href="theeskapooo-icon.svg">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#214f3c">
+  <meta name="theme-color" content="#294fe5">
   <link rel="manifest" href="manifest.webmanifest">
   <title>Daily earnings · THEESKAPOOO</title>
   <link rel="stylesheet" href="styles.css?v=mobile-security-20261011">
   <link rel="stylesheet" href="dashboard.css?v=owner-demo-20261025">
-  <link rel="stylesheet" href="shop-portal.css?v=shops-20261212"><link rel="stylesheet" href="account.css"><script src="shop-context.js?v=multi-shop-20261212" defer></script><script src="pwa.js?v=multi-shop-20261212" defer></script>
+  <link rel="stylesheet" href="shop-portal.css?v=shops-20261212"><link rel="stylesheet" href="account.css"><script src="shop-context.js?v=studio-20261212" defer></script><script src="pwa.js?v=studio-20261212" defer></script>
   <script src="firebase-config.js" defer></script>
   <script src="auth-service.js?v=multi-shop-20261212" defer></script>
   <script src="account-actions.js" defer></script>
   <script src="order-service.js?v=multi-shop-20261212" defer></script>
-  <script src="print-core.js?v=multi-shop-20261212" defer></script><script src="operator.js?v=handover-3" defer></script>
-</head>
+  <script src="print-core.js?v=multi-shop-20261212" defer></script><script src="operator.js?v=studio-20261212" defer></script>
+<link rel="stylesheet" href="ink.css?v=1"></head>
 <body class="dashboard shop-dashboard earnings-dashboard">
   <aside class="sidebar">
     <a class="brand product-brand" href="operator.html" aria-label="Order desk"><img class="product-logo" src="theeskapooo-logo.svg" width="460" height="112" alt="THEESKAPOOO - Print. Pick up. Pooo!"></a>
     <span class="nav-caption">SHOP WORKSPACE</span>
     <nav><a id="operator-admin-link" class="nav-item" href="admin.html" hidden>Admin dashboard</a>
-      <a class="nav-item" href="operator.html"><span class="nav-label">Orders &amp; payments</span></a>
-      <a class="nav-item active" href="earnings.html" aria-current="page"><span class="nav-label">Daily earnings</span></a>
-      <a class="nav-item" href="trending.html"><span class="nav-label">Trending prints</span></a>
+      <a class="nav-item" href="operator.html"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7h12M8 12h12M8 17h12M3 7h.5M3 12h.5M3 17h.5"/></svg><span class="nav-label">Order desk</span></a>
+      <a class="nav-item active" href="earnings.html" aria-current="page"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12M6 8h12M7 4q10 0 8 5-1 4-8 4l8 8"/></svg><span class="nav-label">Daily earnings</span></a>
+      <a class="nav-item" href="trending.html"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17 10 9l4 5 8-9M15 5h7v7"/></svg><span class="nav-label">Quick prints</span></a>
 
     </nav>
     <div class="sidebar-note"><strong>Paid orders only.</strong><p>Student-declared payments are included and should be verified against your records.</p></div>
@@ -32,12 +32,12 @@
   <div class="workspace">
     <header class="dashboard-header">
       <span class="breadcrumb">THEESKAPOOO / Daily earnings</span>
-      <div class="user-menu"><a hidden class="customer-qr-link" href="shop-home.html">My QR</a><span id="operator-email">Checking access…</span><button class="account-logout" data-logout type="button">Log out</button></div>
+      <div class="user-menu"><details class="alerts-menu"><summary><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10a6 6 0 00-12 0q0 4-3 7h18q-3-3-3-7M10 21h4M12 2v2"/></svg><span>Alerts</span></summary><div class="alert-options"></div></details><a hidden class="customer-qr-link" href="shop-home.html">My QR</a><span id="operator-email">Checking access…</span><button class="account-logout" data-logout type="button">Log out</button></div>
     </header>
     <main class="dashboard-main">
       <div id="operator-banner" class="notice" role="status">Verifying your operator access…</div>
       <div class="page-heading">
-        <div><p class="eyebrow">PRINT COUNTER</p><h1>Daily earnings.</h1><p>Track today’s payments and review the previous seven days.</p></div>
+        <div><p class="eyebrow">PRINT COUNTER</p><h1>Daily earnings</h1><p>Track today’s payments and review the previous seven days.</p></div>
         <button class="secondary-action" id="operator-refresh">Refresh</button>
       </div>
       <section id="daily-earnings" class="panel" aria-labelledby="daily-earnings-title" hidden>

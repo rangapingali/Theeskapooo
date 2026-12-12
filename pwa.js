@@ -23,7 +23,13 @@ window.AppNotifications = (() => {
   const button = document.createElement('button'); button.type = 'button'; button.className = 'quiet'; button.id = 'notification-alerts';
   button.title = 'Notifications while the app is open. Closed-app push is not enabled.';
   function label() { button.textContent = enabled && supported && Notification.permission === 'granted' ? 'Notifications: on' : 'Enable notifications'; }
-  if (supported && document.querySelector('.user-menu')) document.querySelector('.user-menu').append(button);
+  if (supported && document.querySelector('.user-menu')) (document.querySelector('.alert-options')||document.querySelector('.user-menu')).append(button);
+  const menu = document.querySelector('.alerts-menu');
+  if (menu) {
+    if (!menu.querySelector('button')) menu.hidden=true;
+    document.addEventListener('click',e=>{ if(!menu.contains(e.target))menu.open=false; });
+    menu.addEventListener('keydown',e=>{if(e.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();}});
+  }
   button.addEventListener('click', async () => {
     if (enabled) enabled = false;
     else {

@@ -326,6 +326,10 @@ test('checkout steps preserve selected files, per-file settings, notes and payme
     ui.$('[name=payment][value=offline]').click();
     ui.$('[data-checkout-step="3"]').click();
     assert.equal(ui.$('.order-summary').hidden,false);
+    assert.match(ui.$('#review-method').textContent, /Pay at the shop/);
+    assert.match(ui.$('#summary-files').textContent, /3 copies · Colour/);
+    ui.$('#edit-review').click();
+    assert.equal(ui.$('#settings-panel').hidden,false);
     ui.$('[data-checkout-step="1"]').click();
     assert.equal(ui.$('#file-list').parentElement.id,'document-files-host');
     assert.equal(ui.$('#total-files').textContent,'2');

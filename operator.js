@@ -479,7 +479,7 @@
       shop = { acceptingOrders: true };
       actor = { uid: 'preview-operator' }; allowed = true;
       $('#operator-email').textContent = 'Operator preview';
-      $('#operator-banner').textContent = 'PREVIEW ONLY - approvals change this in-memory example. No real payments or student data.';
+      $('#operator-banner').textContent = 'PREVIEW ONLY · Sample orders and payments. Changes stay here.';
       orders = [{ id: 'PREVIEW-1042', uid: 'preview-student', email: 'Example student', status: 'ready', paymentStatus: 'pending_verification', reviewStatus: 'approved', lockedAmountPaise: 6000, quoteAmountPaise: 6000, notes: '', manualPayment: { claimId: 'preview-claim', amountPaise: 6000, reference: 'DEMO12345678', payee: { name: 'Example recipient', upiId: 'example-only' } }, files: [{ name: 'Example assignment.pdf', settings: { copies: 1, pages: 12, colour: 'bw', sides: 'double', size: 'A4', range: '' } }] }];
     } else {
       try {
@@ -516,11 +516,12 @@
   }
   function renderShop() {
     if (!$('#shop-status') || !$('#shop-status-detail') || !$('#shop-toggle')) return;
+    $('#shop-status').dataset.state = !shop ? 'unknown' : shop.acceptingOrders ? 'open' : 'paused';
     if (!shop) { $('#shop-status').textContent = 'Shop availability unavailable'; $('#shop-status-detail').textContent = shopError || (allowed ? 'Checking the shop connection. Use Refresh to retry.' : 'Sign in with an authorized shop account to manage availability.'); $('#shop-toggle').disabled = true; $('#shop-toggle').textContent = 'Use Refresh to reconnect'; return; }
     $('#shop-status').textContent = shop.acceptingOrders ? 'Open - accepting orders' : 'Busy - new orders paused';
     $('#shop-toggle').textContent = shop.acceptingOrders ? 'Pause new orders' : 'Resume accepting orders';
     $('#shop-toggle').disabled = !allowed || busy || savingShop;
-    $('#shop-status-detail').textContent = shop.acceptingOrders ? 'Students can place fixed-price orders now.' : 'Students can track and pay for existing orders, but cannot place new ones.';
+    $('#shop-status-detail').textContent = shop.acceptingOrders ? 'Customers can place orders now.' : 'Customers can still track and pay for existing orders.';
   }
   const shopToggle = $('#shop-toggle');
   if (shopToggle) shopToggle.addEventListener('click', async () => {
