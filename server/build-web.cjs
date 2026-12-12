@@ -9,6 +9,8 @@ if (fs.existsSync(output) && (fs.lstatSync(output).isSymbolicLink() || fs.realpa
 fs.rmSync(output, { recursive: true, force: true });
 fs.mkdirSync(path.join(output, 'vendor'), { recursive: true });
 const publicFiles = ['shop-context.js','shop-portal.html','shop-portal.js','shop-portal.css','staff.html','staff.js',
+  'account-actions.js','account-auth.js','account.css','shop-login.html','shop-signup.html','shop-register.html','shop-register.js',
+  'shop-status.html','shop-status.js','shop-home.html','shop-home.js','admin-login.html','admin-shops.html','admin-shops.js','kitsw-login.html',
   'admin.html', 'admin.js',
   'index.html', 'college-source.html', 'dashboard.html', 'operator.html', 'earnings.html', 'trending.html',
   'manifest.webmanifest', 'service-worker.js', 'pwa.js', 'pwa-icon-192.png', 'pwa-icon-512.png',

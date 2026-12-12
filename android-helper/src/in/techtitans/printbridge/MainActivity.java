@@ -24,18 +24,18 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);handle(intent);}
     private void screen(){
         ScrollView scroll=new ScrollView(this);LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(24,48,24,40);scroll.addView(box);setContentView(scroll);
-        TextView title=new TextView(this);title.setText("THEESKAPOOO Print\nTech Titans · supervised test");title.setTextSize(26);box.addView(title);
+        TextView title=new TextView(this);title.setText("THEESKAPOOO Print\nTech Titans · connection diagnostics v0.2");title.setTextSize(26);box.addView(title);
         TextView note=new TextView(this);note.setText("Connect to the shop Wi-Fi. Save each printer's IPP address, then test the connection. No print is sent by Test. This version supports printers advertising direct PDF over IPP.");note.setTextSize(17);box.addView(note);
         for(int i=0;i<3;i++){final int index=i;TextView label=new TextView(this);label.setText(names[i]);label.setTextSize(19);label.setPadding(0,24,0,4);box.addView(label);fields[i]=new EditText(this);fields[i].setSingleLine(true);fields[i].setTextSize(16);fields[i].setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);fields[i].setHint("ipp://printer-ip:631/ipp/print");fields[i].setText(prefs.getString(keys[i],""));box.addView(fields[i]);Button test=new Button(this);test.setText("Save & test connection");test.setOnClickListener(v->test(index));box.addView(test);}
         Button site=new Button(this);site.setText("Open shop dashboard");site.setOnClickListener(v->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(SITE+"/operator.html"))));box.addView(site);
-        status=new TextView(this);status.setTextSize(18);status.setPadding(0,22,0,12);status.setText("Ready for setup. Printing never marks an order ready to collect automatically.");box.addView(status);
+        status=new TextView(this);status.setTextSize(18);status.setTextIsSelectable(true);status.setPadding(0,22,0,12);status.setText("Ready for setup. Printing never marks an order ready to collect automatically.");box.addView(status);
     }
     private void message(String value){runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())status.setText(value);});}
     private void test(int index){
         if(busy){message("A print is in progress. Wait before changing printer setup.");return;}
         final String raw=fields[index].getText().toString();final URI uri;try{uri=Ipp.endpoint(raw);}catch(Exception e){message(e.getMessage());return;}
         prefs.edit().putString(keys[index],uri.toString()).apply();busy=true;message("Checking printer capabilities. No document will be sent…");
-        worker.execute(()->{try{Ipp.Reply r=Ipp.request(uri,11,Collections.emptyList(),null,0);String result=r.status==0&&r.has("document-format-supported","application/pdf")?"Connected. Direct PDF is advertised. Settings are checked before every print.":"Direct PDF is not confirmed. Use the vendor app until integration is verified.";message(result+"\nModel: "+r.summary("printer-make-and-model")+"\nFormats: "+r.summary("document-format-supported")+"\nSides: "+r.summary("sides-supported"));}catch(Exception e){message("Connection test failed. Check Wi-Fi and the exact IPP address. "+e.getMessage());}finally{runOnUiThread(()->busy=false);}});
+        worker.execute(()->{try{Ipp.Reply r=Ipp.request(uri,11,Collections.emptyList(),null,0);String result=r.status==0&&r.has("document-format-supported","application/pdf")?"Connected. Direct PDF is advertised. Settings are checked before every print.":"Direct PDF is not confirmed. Use the vendor app until integration is verified.";message(result+"\nModel: "+r.summary("printer-make-and-model")+"\nFormats: "+r.summary("document-format-supported")+"\nSides: "+r.summary("sides-supported"));}catch(Exception e){message("Connection test failed for "+uri+"\n"+e.getMessage());}finally{runOnUiThread(()->busy=false);}});
     }
     private JSONObject payload(String id,int index)throws JSONException{return new JSONObject().put("id",id).put("index",index);}
     private byte[] cloud(String route,String token,JSONObject body,int maximum)throws IOException{

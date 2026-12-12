@@ -32,15 +32,31 @@ Do not publish Realtime Database or Storage with test-mode/public rules. No data
 
 ## Multiple print shops
 
-KITSW remains the default site with college-email login. Other shops register at `/shop-portal.html` using a verified owner email. Customers at those shops do not need an email account.
+KITSW remains the default site with college-email login. Other shops use a separate verified owner email and the dedicated account pages:
+
+- `/shop-signup.html` creates a shop-owner account.
+- `/shop-login.html` signs in an existing shop owner.
+- `/shop-register.html` submits the shop details.
+- `/shop-status.html` shows only that account's approval status.
+- `/shop-home.html` shows only approved shops' QR codes.
+
+The administrator uses `/admin-login.html`, then `/admin-shops.html` to review applications. KITSW operators use `/kitsw-login.html`; the existing `rangapingali@gmail.com` account remains the temporary default KITSW/admin account until the owner supplies a separate KITSW operator email. Do not reuse a student account for shop ownership.
 
 1. The owner enters the shop name, unique link name, contact phone, address, opening hours, closing days, A4 prices, UPI ID and recipient name.
-2. The platform administrator signs into the same portal and reviews the application. Check the actual shop and payment recipient before approval; email verification alone does not verify either.
-3. Once approved, the owner opens their shop dashboard and downloads their shop QR from the portal. Display that QR in the shop. It links to `/dashboard.html?shop=their-shop-name`.
+2. The platform administrator signs into `/admin-login.html` and reviews the application at `/admin-shops.html`. Check the actual shop and payment recipient before approval; email verification alone does not verify either.
+3. Once approved, the owner signs into `/shop-login.html` and opens `/shop-home.html` to download that shop's QR. Display that QR in the shop. It links to `/dashboard.html?shop=their-shop-name`.
 4. Customers scan, upload, choose settings and place an order using the existing online-checkbox or offline-payment workflow. Prices, payment recipient, orders, earnings, queue numbers and files belong to the selected shop.
 5. Guest customers should save the collection receipt, including the private six-digit pickup PIN. Orders remain accessible in the same browser for up to 30 days. Staff enter the customer's PIN before confirming handover. A queue number alone is not proof of ownership. Clearing cookies loses access; keep the downloaded receipt and PIN. There is no unauthenticated order lookup or automatic PIN recovery.
 
 Owner edits require fresh admin review; approved details continue operating meanwhile. Admin suspension blocks new orders but keeps existing order tracking available. Shop staff select their normal printer app from the prepared PDF share menu. Direct printer automation remains available only in the existing KITSW setup.
+
+### Account separation and access
+
+- A shop-owner account can see only shops whose `ownerUid` matches that Firebase account. It cannot see another owner's applications, review controls or QR.
+- A shop owner receives only the registration, approval-status and approved-QR screens. The order desk remains a separate KITSW/operator workspace.
+- The administrator account can review all shop applications, but it is not a shop-owner account.
+- The KITSW operator account is configured through `PRINT_OPERATOR_EMAILS`; the administrator account is configured through `PRINT_ADMIN_EMAILS`. For a separate KITSW owner, create the Firebase account, verify it, and add its exact email to `PRINT_OPERATOR_EMAILS`. Keep `PRINT_ADMIN_EMAILS` for the administrator only.
+- The current default owner account is preserved as `rangapingali@gmail.com` for continuity. Replace it in the server environment when a dedicated KITSW operator email is available.
 
 The server validates shop selection and owner/customer access on every request. Other shops use separate `/shopData/<shopId>` database namespaces and `shops/<shopId>/student-uploads` private object prefixes. KITSW's existing records stay under `/kitswApp`. These are isolated namespaces on shared infrastructure, not separate servers. Client Firebase rules continue to deny direct reads and writes. `server/deploy-order-indexes.cjs` merges the required lookup indexes while preserving existing access rules.
 

@@ -9,6 +9,11 @@ public class IppTest {
  public static void main(String[] args)throws Exception{
   check(Ipp.endpoint("ipp://192.168.1.15:631/ipp/print").getHost().equals("192.168.1.15"));
   for(String raw:Arrays.asList("http://192.168.1.15/ipp","ipp://127.0.0.1:631/ipp","ipp://8.8.8.8:631/ipp","ipp://user:password@192.168.1.15/ipp","ipp://printer.example/ipp","ipp://192.168.1.15:22/ipp","ipp://192.168.001.15:631/ipp"))reject(raw);
+  URI source=new URI("ipp://192.168.1.50:631/ipp/print");
+  check(Ipp.redirectMessage(source,307,"https://192.168.1.50:443/printers/lp1").contains("ipps://192.168.1.50:443/printers/lp1"));
+  check(!Ipp.redirectMessage(source,307,"https://evil.example/login?token=secret").contains("secret"));
+  check(Ipp.redirectMessage(source,307,null).contains("did not provide"));
+  check(Ipp.redirectMessage(source,307,"/printers/lp1").contains("ipp://192.168.1.50:631/printers/lp1"));
   byte[] encoded=Ipp.encode(4,123,"ipp://192.168.1.15:631/ipp/print",Ipp.settings("double","left-right","portrait","bw"),0);
   String raw=new String(encoded,java.nio.charset.StandardCharsets.ISO_8859_1);check(raw.contains("two-sided-long-edge"));check(raw.contains("iso_a4_210x297mm"));check(raw.contains("ipp-attribute-fidelity"));check(raw.contains("monochrome"));check(raw.contains("orientation-requested"));
   String landscape=new String(Ipp.encode(4,123,"ipp://192.168.1.15:631/ipp/print",Ipp.settings("double","left-right","landscape","colour"),0),java.nio.charset.StandardCharsets.ISO_8859_1);check(landscape.contains("two-sided-short-edge"));check(landscape.contains("color"));

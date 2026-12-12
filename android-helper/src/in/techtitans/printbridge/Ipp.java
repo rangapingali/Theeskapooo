@@ -44,12 +44,23 @@ public final class Ipp {
         while(in.available()>0){int tag=in.readUnsignedByte();if(tag==3){end=true;break;}if(tag<0x10){last="";continue;}int n=in.readUnsignedShort();if(n>4096)throw new IOException("Invalid printer attribute.");byte[] name=new byte[n];in.readFully(name);if(n>0)last=new String(name,StandardCharsets.UTF_8);int len=in.readUnsignedShort();byte[] value=new byte[len];in.readFully(value);if(last.isEmpty())throw new IOException("Invalid printer attribute name.");r.values.computeIfAbsent(last,k->new ArrayList<>()).add(value);}
         if(!end)throw new IOException("Incomplete printer response.");return r;
     }
+    public static String redirectMessage(URI source,int code,String location) {
+        String base="Printer HTTP "+code+" redirect. No redirect was followed.";
+        if(location==null||location.trim().isEmpty())return base+" The server did not provide a destination.";
+        try {
+            URI transport=new URI(source.getScheme().equals("ipps")?"https":"http",null,source.getHost(),source.getPort()==-1?631:source.getPort(),source.getPath(),null,null);
+            URI target=transport.resolve(location.trim());
+            if(!Arrays.asList("http","https").contains(target.getScheme())||!source.getHost().equals(target.getHost())||target.getUserInfo()!=null||target.getQuery()!=null||target.getFragment()!=null)return base+" Destination is a different host or includes login parameters. Check the printer network/admin settings.";
+            URI candidate=endpoint(new URI(target.getScheme().equals("https")?"ipps":"ipp",null,target.getHost(),target.getPort()==-1?(target.getScheme().equals("https")?443:80):target.getPort(),target.getPath(),null,null).toString());
+            return base+" Destination to verify with Save & test connection: "+candidate+" . This may be a web/login page, not a print endpoint.";
+        }catch(Exception e){return base+" Destination is not an allowed printer endpoint. Check IPP settings in the printer administration page.";}
+    }
     public static Reply request(URI uri,int operation,List<Attribute> attributes,byte[] pdf,int jobId)throws IOException{
         int requestId=new java.security.SecureRandom().nextInt(Integer.MAX_VALUE-1)+1;
         byte[] prefix=encode(operation,requestId,uri.toString(),attributes,jobId);
         URL url=new URL(uri.getScheme().equals("ipps")?"https":"http",uri.getHost(),uri.getPort()==-1?631:uri.getPort(),uri.getRawPath());
         HttpURLConnection connection=(HttpURLConnection)url.openConnection();connection.setConnectTimeout(10000);connection.setReadTimeout(operation==2?120000:15000);connection.setInstanceFollowRedirects(false);connection.setRequestMethod("POST");connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/ipp");connection.setFixedLengthStreamingMode(prefix.length+(pdf==null?0:pdf.length));
-        try{try(OutputStream out=connection.getOutputStream()){out.write(prefix);if(pdf!=null)out.write(pdf);}if(connection.getResponseCode()!=200)throw new IOException("Printer HTTP "+connection.getResponseCode()+". Check the IPP endpoint and printer access settings.");byte[] bytes=read(connection.getInputStream(),1024*1024);return decode(bytes,requestId);}finally{connection.disconnect();}
+        try{try(OutputStream out=connection.getOutputStream()){out.write(prefix);if(pdf!=null)out.write(pdf);}int code=connection.getResponseCode();if(code>=300&&code<400)throw new IOException(redirectMessage(uri,code,connection.getHeaderField("Location")));if(code!=200)throw new IOException("Printer HTTP "+code+". Check the IPP endpoint and printer access settings.");byte[] bytes=read(connection.getInputStream(),1024*1024);return decode(bytes,requestId);}finally{connection.disconnect();}
     }
     public static byte[] read(InputStream in,int limit)throws IOException{try(InputStream stream=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n,total=0;while((n=stream.read(b))!=-1){total+=n;if(total>limit)throw new IOException("Response exceeds safe size limit.");out.write(b,0,n);}return out.toByteArray();}}
     public static List<Attribute> settings(String sides,String edge,String orientation,String colour){
