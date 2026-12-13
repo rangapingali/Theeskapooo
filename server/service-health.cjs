@@ -23,7 +23,7 @@ function readinessProbe({ check, changed, failed }) {
   };
 }
 function availableWithoutStorage(method, path) {
-  if (method === 'GET') return ['/me','/orders','/operator/orders','/shop','/admin/overview','/admin/audit','/trending-prints'].includes(path);
-  return method === 'POST' && (['/shop','/admin/shop'].includes(path) || /^\/operator\/orders\/[a-f0-9-]{36}\/status$/.test(path));
+  if (method === 'GET') return /^\/operator\/orders\/[a-f0-9-]{36}\/mobile-print\/[0-9]$/.test(path) || ['/operator/print-devices','/me','/orders','/operator/orders','/shop','/admin/overview','/admin/audit','/trending-prints'].includes(path);
+  return method === 'POST' && (/^\/operator\/orders\/[a-f0-9-]{36}\/mobile-print\/[0-9]\/cancel$/.test(path) || /^\/operator\/print-devices\/[a-f0-9]{64}\/revoke$/.test(path) || ['/shop','/admin/shop'].includes(path) || /^\/operator\/orders\/[a-f0-9-]{36}\/status$/.test(path));
 }
 module.exports = { registerHealth, storageDiagnostic, readinessProbe, availableWithoutStorage };

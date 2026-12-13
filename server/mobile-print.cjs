@@ -1,60 +1,187 @@
 const crypto = require('node:crypto');
 const core = require('../print-core.js');
-const fail = (status,message) => Object.assign(Error(message),{httpStatus:status});
+const scope = require('./shop-context.cjs');
+const {fail} = scope;
+const random = n => crypto.randomBytes(n).toString('hex');
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
+const shop = () => scope.current()?.profile?.id || 'kitsw';
+const hex = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
+const large = s => s.copies>=20 || s.printedSides>=100;
 function eligible(order,index,mode) {
   require('./payment-security.cjs').requireVerifiedPrintPayment(order,mode);
-  if (!order || order.documentsDeleted || !['accepted','printing'].includes(order.status) || !['paid','declared_paid'].includes(order.paymentStatus)) throw fail(409,'An active paid order is required.');
-  const file=order.files?.[index];
-  if (!file || core.shopFileError(file,file.settings)) throw fail(409,'This file needs manual printing.');
-  const estimate=core.estimate(file.settings,{image:core.isImageFile(file.name)});
-  if(file.settings.colour==='colour'&&file.settings.sides==='double')throw fail(409,'Canon colour duplex requires manual paper turning. Use manual printing options.');
-  if (file.settings.pages>1000 || estimate.printedSides>2000) throw fail(409,'Use manual printing for this large file.');
-  return file;
+  if (!order || (order.shopId && order.shopId!==shop()) || order.documentsDeleted || !['accepted','printing'].includes(order.status) || !['paid','declared_paid'].includes(order.paymentStatus)) throw fail(409,'An active paid order is required.');
+  const file=order.files?.[index],s=file?.settings;
+  if (!s || core.shopFileError(file,s)) throw fail(409,'This file needs manual printing.');
+  const estimate=core.estimate(s,{image:core.isImageFile(file.name)});
+  if(!scope.external() && s.colour==='colour' && s.sides==='double')throw fail(409,'Canon colour duplex requires manual paper turning. Use manual printing options.');
+  if (s.pages>1000 || estimate.printedSides>2000 || s.copies>100) throw fail(409,'Use manual printing for this large file.');
+  return {file,printedSides:estimate.printedSides,large:large({...s,...estimate})};
 }
 function target(settings,printer) {
-  if (!['kyocera-new','kyocera-old','canon'].includes(printer) || (settings.colour==='colour')!==(printer==='canon')) throw fail(400,'Choose a Kyocera for B&W or Canon for colour.');
+  if(printer==='system')return printer;
+  if (scope.external() || !['kyocera-new','kyocera-old','canon'].includes(printer) || (settings.colour==='colour')!==(printer==='canon')) throw fail(400,'Choose a Kyocera for B&W or Canon for colour.');
   return printer;
 }
+function fingerprint(file){
+  return hash(JSON.stringify([file.path,file.generation,file.sha256,file.size,file.name,Object.entries(file.settings).sort()]));
+}
 module.exports=function mobilePrint({db,bucket,paymentConfig,env=process.env}) {
-  const enabled=()=>{if(!db||!bucket)throw fail(503,'Order storage is unavailable.');};
-  function refs(id,index) {
-    if(!/^[a-f0-9-]{36}$/.test(id||'') || !/^[0-9]$/.test(String(index)))throw fail(400,'Invalid print target.');
-    return {order:db.collection(paymentConfig.ordersCollection).doc(id),job:db.collection('mobilePrintJobs').doc(id+'-'+index)};
+  function enabled(){
+    if(!db||!bucket)throw fail(503,'Order storage is unavailable.');
+    if(scope.external()&&scope.current().profile.status!=='active')throw fail(403,'Shop paused.');
   }
-  function ticket(req){const value=(req.get('authorization')||'').replace(/^Bearer /,'');if(!/^[a-f0-9]{64}$/.test(value))throw fail(403,'Invalid print ticket.');return value;}
-  function valid(job,value,states=['issued']){if(!job||!states.includes(job.state)||job.expires<Date.now()||job.hash!==hash(value))throw fail(409,'Print request expired or already used. Check the printer before retrying.');}
+  function operator(req){
+    if(!req.student?.uid||!require('./manual-payments.cjs').isOperator(req.student,env.PRINT_OPERATOR_EMAILS))throw fail(403,'Operator access required.');
+    return req.student.uid;
+  }
+  function refs(id,index) {
+    if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)||!['number','string'].includes(typeof index)||!/^[0-9]$/.test(String(index)))throw fail(400,'Invalid print target.');
+    const prefix=paymentConfig.ordersCollection==='testOrders'?'test-':'';
+    return {order:db.collection(paymentConfig.ordersCollection).doc(id),job:db.collection('mobilePrintJobs').doc(prefix+id+'-'+index)};
+  }
+  function deviceRef(device){
+    if(!hex(device))throw fail(403,'Choose a paired device.');
+    return db.collection('printDevices').doc(device);
+  }
+  function requireDevice(row,actor){
+    if(!row||row.shop!==shop()||row.actor!==actor||row.revoked)throw fail(403,'Device unavailable. Check its shop and pairing.');
+    return row;
+  }
+  function deviceId(req){
+    const secret=req.get('x-print-device');
+    if(!hex(secret))throw fail(403,'Check device pairing.');
+    return hash(secret);
+  }
+  async function authorized(req,tx,state='issued'){
+    enabled();
+    const {id,index}=req.body||{},r=refs(id,index);
+    const get=ref=>tx?tx.get(ref):ref.get();
+    const job=(await get(r.job)).data(),ticket=(req.get('authorization')||'').match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+    if(!job||job.state!==state||job.expires<=Date.now()||!ticket||job.hash!==hash(ticket)||job.shop!==shop()||job.collection!==paymentConfig.ordersCollection)
+      throw fail(409,'Print request expired or already used. Check the printer before retrying.');
+    if(job.device!==deviceId(req))throw fail(403,'Wrong device.');
+    requireDevice((await get(deviceRef(job.device))).data(),job.actor);
+    if(state==='claimed')return r;
+    const order=(await get(r.order)).data(),info=eligible(order,index,paymentConfig.mode);
+    if(job.fileHash!==fingerprint(info.file)||job.actor===order.uid)throw fail(409,'Order changed. Review it again.');
+    return {...r,...info,record:job};
+  }
   return {
-    async issue(req,res){
-      enabled();if(!require('./manual-payments.cjs').isOperator(req.student,env.PRINT_OPERATOR_EMAILS))throw fail(403,'Operator access required.');
-      const {id,index}=req.params,r=refs(id,index),value=crypto.randomBytes(32).toString('hex');
+    async pairing(req,res){
+      const actor=operator(req); enabled();
+      const label=String(req.body?.label||'').trim(),code=random(10);
+      if(!/^[\p{L}\p{N} ._-]{1,40}$/u.test(label))throw fail(400,'Enter a short device name.');
+      const expires=Date.now()+180000;
+      await db.runTransaction(async tx=>tx.set(db.collection('printPairings').doc(hash(actor)),{actor,shop:shop(),label,expires,hash:hash(code)}));
+      res.json({code,shop:shop(),expires});
+    },
+    async pair(req,res){
+      enabled();
+      const code=req.get('authorization')?.match(/^Bearer ([a-f0-9]{20})$/)?.[1],platform=req.body?.platform;
+      if(!code||!['windows','android'].includes(platform))throw fail(403,'Invalid pairing.');
+      const secret=random(32),device=hash(secret);
       await db.runTransaction(async tx=>{
-        const order=(await tx.get(r.order)).data(),previous=(await tx.get(r.job)).data(),file=eligible(order,index,paymentConfig.mode);
-        if(order.uid===req.student.uid)throw fail(403,'Another operator must print your order.');
-        if(order.paymentPreference==='offline'&&req.body.studentPresent!==true)throw fail(409,'Confirm the student is present.');
-        if(previous&&(previous.state!=='issued'||(previous.actor!==req.student.uid&&previous.expires>Date.now())))throw fail(409,'A print request already exists. Check the printer before any manual reprint.');
-        tx.set(r.job,{hash:hash(value),state:'issued',printer:target(file.settings,req.body.printer),actor:req.student.uid,expires:Date.now()+300000,createdMs:Date.now()});
-      });res.json({id,index:Number(index),ticket:value});
+        const row=tx.list('printPairings').find(p=>p.shop===shop()&&p.expires>Date.now()&&p.hash===hash(code));
+        if(!row)throw fail(403,'Pairing code expired or already used.');
+        if(tx.list('printDevices').filter(d=>!d.revoked&&d.actor===row.actor).length>=20)throw fail(409,'Revoke an unused device first.');
+        tx.set(db.collection('printPairings').doc(hash(row.actor)),null);
+        tx.set(deviceRef(device),{actor:row.actor,shop:shop(),label:row.label,platform,device,createdMs:Date.now()});
+      });
+      res.json({device,secret});
+    },
+    async devices(req,res){
+      const actor=operator(req),rows=await db.collection('printDevices').get();
+      const devices=rows.docs.map(d=>d.data()).filter(d=>d.shop===shop()&&d.actor===actor&&!d.revoked)
+        .map(({device,label,platform})=>({device,label,platform}));
+      res.json({devices});
+    },
+    async revoke(req,res){
+      const actor=operator(req),ref=deviceRef(req.params.device);
+      await db.runTransaction(async tx=>{
+        requireDevice((await tx.get(ref)).data(),actor);
+        tx.set(ref,null);
+      });
+      res.json({ok:true});
+    },
+    async issue(req,res){
+      const actor=operator(req);enabled();
+      const {id,index}=req.params,r=refs(id,index),value=random(32);
+      const {device,printer,studentPresent,largeConfirmed}=req.body||{};
+      const platform=await db.runTransaction(async tx=>{
+        const order=(await tx.get(r.order)).data(),previous=(await tx.get(r.job)).data(),info=eligible(order,index,paymentConfig.mode);
+        if(order.uid===actor)throw fail(403,'Another operator must print your order.');
+        if(order.paymentPreference==='offline'&&studentPresent!==true)throw fail(409,'Confirm the student is present.');
+        if(info.large&&largeConfirmed!==true)throw fail(409,'Confirm this large print job.');
+        const route=target(info.file.settings,printer);
+        const row=requireDevice((await tx.get(deviceRef(device))).data(),actor);
+        if(previous&&previous.state!=='cancelled'&&(previous.state!=='issued'||(previous.expires>Date.now()&&(previous.actor!==actor||previous.device!==device))))throw fail(409,'A print request already exists. Check its status before any manual reprint.');
+        if(row.platform==='windows'&&tx.list('mobilePrintJobs').some(j=>j.device===device&&j.state==='issued'&&j.expires>Date.now()))throw fail(409,'Finish or cancel the pending job on this PC first.');
+        tx.set(r.job,{id,index:Number(index),device,shop:shop(),collection:paymentConfig.ordersCollection,fileHash:fingerprint(info.file),hash:hash(value),state:'issued',printer:route,actor,expires:Date.now()+180000,createdMs:Date.now()});
+        return row.platform;
+      });
+      res.json({id,index:Number(index),device,shop:shop(),platform,...(platform==='android'?{ticket:value}:{})});
+    },
+    // A paired PC asks for one explicitly assigned file. No listening socket or polling.
+    async next(req,res){
+      enabled();
+      const device=deviceId(req),ref=deviceRef(device),ticket=random(32);
+      const job=await db.runTransaction(async tx=>{
+        const row=(await tx.get(ref)).data();
+        if(row?.platform!=='windows')throw fail(403,'Use a paired Windows device.');
+        requireDevice(row,row.actor);
+        const match=tx.list('mobilePrintJobs').find(j=>j.device===device&&j.shop===shop()&&j.actor===row.actor&&j.collection===paymentConfig.ordersCollection&&j.state==='issued'&&j.expires>Date.now());
+        if(!match)return null;
+        const {id,index}=match;
+        tx.update(refs(id,index).job,{hash:hash(ticket)});
+        return {id,index,ticket};
+      });
+      res.json({job});
+    },
+    async status(req,res){
+      operator(req);
+      const job=(await refs(req.params.id,req.params.index).job.get()).data();
+      res.json({state:!job?'none':job.state==='issued'&&job.expires<=Date.now()?'expired':job.state});
+    },
+    async cancel(req,res){
+      const actor=operator(req),r=refs(req.params.id,req.params.index);
+      await db.runTransaction(async tx=>{
+        const job=(await tx.get(r.job)).data();
+        if(!job||job.actor!==actor||job.state!=='issued')throw fail(409,'Cannot withdraw. Check the device print queue.');
+        tx.update(r.job,{state:'cancelled',expires:0});
+      });
+      res.json({state:'cancelled'});
     },
     async manifest(req,res){
-      enabled();const value=ticket(req),r=refs(req.body?.id,req.body?.index),job=(await r.job.get()).data();valid(job,value);
-      const file=eligible((await r.order.get()).data(),req.body.index,paymentConfig.mode),s=file.settings;
-      res.json({printer:job.printer,settings:{size:'A4',colour:s.colour,sides:s.sides,orientation:s.orientation,duplexEdge:s.duplexEdge||'left-right'},printedSides:core.estimate(s,{image:core.isImageFile(file.name)}).printedSides});
+      const {record,file,large,printedSides}=await authorized(req),s=file.settings;
+      res.json({printer:record.printer,settings:{size:'A4',colour:s.colour,sides:s.sides,orientation:s.orientation,duplexEdge:s.duplexEdge||'left-right'},printedSides,large});
     },
     async redeem(req,res){
-      enabled();const value=ticket(req),r=refs(req.body?.id,req.body?.index);let file;
-      await db.runTransaction(async tx=>{const job=(await tx.get(r.job)).data(),order=(await tx.get(r.order)).data();valid(job,value);file=eligible(order,req.body.index,paymentConfig.mode);tx.update(r.job,{state:'claimed',claimedMs:Date.now()});});
+      const {file}=await authorized(req);
       const chunks=[];let length=0;
-      for await(const chunk of bucket.file(file.path,{generation:file.generation}).createReadStream()){length+=chunk.length;if(length>25*1024*1024)throw fail(413,'File too large.');chunks.push(chunk);}
-      const pdf=await require('./shop-print-pdf.cjs').prepare(Buffer.concat(chunks),file.name,file.settings);
-      if(pdf.length>50*1024*1024)throw fail(413,'Prepared PDF exceeds the mobile limit. Use manual printing.');
-      res.set('Cache-Control','no-store').type('application/pdf').send(pdf);
+      for await(const chunk of bucket.file(file.path,{generation:file.generation}).createReadStream()){
+        length+=chunk.length;if(length>25*1024*1024)throw fail(413,'File too large.');chunks.push(chunk);
+      }
+      if(length!==file.size)throw fail(409,'Document size changed.');
+      const input=Buffer.concat(chunks);
+      if(file.sha256&&hash(input)!==file.sha256)throw fail(409,"Document integrity check failed.");
+      const pdf=await require('./shop-print-pdf.cjs').prepare(input,file.name,file.settings);
+      if(pdf.length>50*1024*1024)throw fail(413,'Prepared PDF exceeds the device limit.');
+      const pages=(await require('pdf-lib').PDFDocument.load(pdf)).getPageCount();
+      if(!pages||pages>2000)throw fail(413,'Too many pages including duplex spacers.');
+      const digest=crypto.createHash('sha256').update(pdf).digest('base64');
+      // Recheck revocation, payment and order version after expensive conversion.
+      await db.runTransaction(async tx=>{
+        const r=await authorized(req,tx);
+        tx.update(r.job,{state:'claimed',claimedMs:Date.now(),expires:Date.now()+300000});
+      });
+      res.set('Cache-Control','private, no-store, no-transform').set('X-PDF-Bytes',String(pdf.length)).set('X-PDF-SHA256',digest).type('application/pdf').send(pdf);
     },
     async result(req,res){
-      enabled();const value=ticket(req),r=refs(req.body?.id,req.body?.index);
-      if(!['submitted','uncertain'].includes(req.body.state))throw fail(400,'Invalid print result.');
-      await db.runTransaction(async tx=>{const job=(await tx.get(r.job)).data();valid(job,value,['claimed','submitted','uncertain']);if(job.state!=='claimed')return;tx.update(r.job,{state:req.body.state,reportedMs:Date.now(),printerJobId:Number.isInteger(req.body.jobId)&&req.body.jobId>0?req.body.jobId:null});});
-      // Receipt is not physical completion and never marks an order ready.
+      if(!['submitted','uncertain','handoff'].includes(req.body?.state))throw fail(400,'Invalid print result.');
+      await db.runTransaction(async tx=>{
+        const r=await authorized(req,tx,'claimed');
+        tx.update(r.job,{state:req.body.state,reportedMs:Date.now()});
+      });
       res.json({ok:true});
     }
   };

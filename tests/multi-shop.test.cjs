@@ -126,3 +126,39 @@ test('public shop validation rejects malformed identifiers and unsafe registrati
  assert.throws(()=>authorizeIdentity({uid:'x',guest:true},'/orders'),/KITSW/);
  assert.throws(()=>authorizeIdentity({uid:'x',email:'x@example.com',email_verified:true},'/orders'),/KITSW/);
 });
+
+test('identical order IDs in different shops cannot share devices or tickets, even during concurrent redemption',async()=>{
+ const db=memory(),stores=new Map(),id=randomUUID(),pdf=await require('pdf-lib').PDFDocument.create();
+ pdf.addPage();const bytes=Buffer.from(await pdf.save()),paths=[];
+ const bucket={file:path=>{paths.push(path);return{createReadStream:()=>Readable.from([bytes])};}};
+ const multi=require('../server/multi-shop.cjs').createMultiShop({db,bucket,env:{},paymentConfig:{},createShopStore:shop=>stores.get(shop)});
+ const api=require('../server/mobile-print.cjs')({db:multi.db,bucket:multi.bucket,paymentConfig:multi.paymentConfig});
+ const profile=shop=>({...application(shop),id:shop,ownerUid:shop,ownerEmail:shop+'@example.com',status:'active'});
+ const call=(shop,fn)=>multi.middleware({baseUrl:'/api',path:'/mobile-print/manifest',method:'POST',query:{shop},get:()=>undefined},{},fn);
+ const owner=shop=>({email_verified:true,uid:shop,email:shop+'@example.com'});
+ const a='alpha-shop',b='beta-shop',params={id,index:0};
+ for(const shop of [a,b]){
+   stores.set(shop,memory());db.records.set('shops/'+shop,profile(shop));
+   stores.get(shop).records.set('orders/'+id,{uid:'guest',shopId:shop,status:'accepted',paymentStatus:'declared_paid',files:[{name:'p.pdf',path:'student-uploads/guest/order/p.pdf',size:bytes.length,settings:{...require('../print-core.js').defaults}}]});
+ }
+ const invoke=(shop,action,req)=>call(shop,async()=>{let result;await api[action](req,{json:v=>result=v,set(){return this;},type(){return this;},send:v=>result=v});return result;});
+ const setup={student:owner(a),body:{label:'Phone'}};
+ await assert.rejects(invoke(b,'pairing',setup),/Operator/);
+ const {code}=await invoke(a,'pairing',setup),pair={body:{platform:'android'},get:()=> 'Bearer '+code};
+ await assert.rejects(invoke(b,'pair',pair),/expired/);
+ const {secret,device}=await invoke(a,'pair',pair);
+ const issue={params,student:owner(a),body:{printer:'system',device}};
+ await assert.rejects(invoke(b,'issue',{...issue,student:owner(b)}),/Device unavailable/);
+ const {ticket}=await invoke(a,'issue',issue);
+ const req={body:params,get:key=>key==='authorization'?'Bearer '+ticket:secret};
+ await assert.rejects(invoke(b,'redeem',req),/expired/);
+ db.records.get('shops/'+a).status='suspended';
+ await assert.rejects(invoke(a,'redeem',req),/paused/);
+ db.records.get('shops/'+a).status='active';
+ const attempts=await Promise.allSettled([invoke(a,'redeem',req),invoke(a,'redeem',req)]);
+ assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+ assert.equal(attempts.find(x=>x.status==='rejected').reason.httpStatus,409);
+ assert.ok(paths.length&&paths.every(path=>path.startsWith('shops/alpha-shop/')));
+ assert.equal((await invoke(a,'status',issue)).state,'claimed');
+ assert.equal((await invoke(b,'status',{...issue,student:owner(b)})).state,'none');
+});

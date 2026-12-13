@@ -22,12 +22,13 @@ public final class Ipp {
     public static URI endpoint(String raw) throws IOException {
         try {
             URI u=new URI(raw.trim());String host=u.getHost();
-            if(!Arrays.asList("ipp","ipps").contains(u.getScheme())||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||host==null||!host.matches("[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+"))throw new Exception();
+            if(!"ipps".equals(u.getScheme())||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||host==null||!host.matches("[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+"))throw new Exception();
             String[] pieces=host.split("\\.");int[] ip=new int[4];for(int i=0;i<4;i++){ip[i]=Integer.parseInt(pieces[i]);if(ip[i]>255||!pieces[i].equals(String.valueOf(ip[i])))throw new Exception();}
             if(!(ip[0]==10||(ip[0]==192&&ip[1]==168)||(ip[0]==172&&ip[1]>=16&&ip[1]<=31))||ip[3]==0||ip[3]==255)throw new Exception();
             if(u.getPort()!=-1&&u.getPort()!=631&&u.getPort()!=443)throw new Exception();
+            if(!u.getRawPath().matches("/[A-Za-z0-9_./-]*")||u.getRawPath().contains("..")||u.getRawPath().contains("//"))throw new Exception();
             if(u.getPath()==null||!u.getPath().startsWith("/")||u.getPath().length()>120)throw new Exception();return u;
-        } catch(Exception e){throw new IOException("Use a private printer address such as ipp://192.168.1.15:631/ipp/print (port 631 or 443 only).");}
+        } catch(Exception e){throw new IOException("Use a private printer address such as ipps://192.168.1.15:631/ipp/print (port 631 or 443 only).");}
     }
     static void attribute(DataOutputStream out,Attribute a)throws IOException{byte[] n=a.name.getBytes(StandardCharsets.UTF_8);out.writeByte(a.tag);out.writeShort(n.length);out.write(n);out.writeShort(a.value.length);out.write(a.value);}
     public static byte[] encode(int operation,int requestId,String uri,List<Attribute> job,int jobId)throws IOException{
@@ -35,11 +36,12 @@ public final class Ipp {
         out.writeShort(0x0101);out.writeShort(operation);out.writeInt(requestId);out.writeByte(1);
         attribute(out,text(0x47,"attributes-charset","utf-8"));attribute(out,text(0x48,"attributes-natural-language","en"));attribute(out,text(0x45,"printer-uri",uri));
         if(jobId>0)attribute(out,integer(0x21,"job-id",jobId));
+        if(operation==11)attribute(out,text(0x44,"requested-attributes","all"));
         if(operation==2||operation==4){attribute(out,text(0x49,"document-format","application/pdf"));attribute(out,new Attribute(0x22,"ipp-attribute-fidelity",new byte[]{1}));attribute(out,text(0x42,"job-name","THEESKAPOOO print"));}
         if(!job.isEmpty()){out.writeByte(2);for(Attribute a:job)attribute(out,a);}out.writeByte(3);return buffer.toByteArray();
     }
     public static Reply decode(byte[] bytes,int requestId)throws IOException{
-        DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes));int version=in.readUnsignedShort();if(version!=0x0101&&version!=0x0100&&version!=0x0200)throw new IOException("Invalid IPP response.");
+        DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes));int version=in.readUnsignedShort();if(version!=0x0101&&version!=0x0100&&(version<0x0200||version>0x0202))throw new IOException("Invalid IPP response.");
         Reply r=new Reply();r.status=in.readUnsignedShort();if(in.readInt()!=requestId)throw new IOException("Printer response ID mismatch.");String last="";boolean end=false;
         while(in.available()>0){int tag=in.readUnsignedByte();if(tag==3){end=true;break;}if(tag<0x10){last="";continue;}int n=in.readUnsignedShort();if(n>4096)throw new IOException("Invalid printer attribute.");byte[] name=new byte[n];in.readFully(name);if(n>0)last=new String(name,StandardCharsets.UTF_8);int len=in.readUnsignedShort();byte[] value=new byte[len];in.readFully(value);if(last.isEmpty())throw new IOException("Invalid printer attribute name.");r.values.computeIfAbsent(last,k->new ArrayList<>()).add(value);}
         if(!end)throw new IOException("Incomplete printer response.");return r;
@@ -56,20 +58,30 @@ public final class Ipp {
         }catch(Exception e){return base+" Destination is not an allowed printer endpoint. Check IPP settings in the printer administration page.";}
     }
     public static Reply request(URI uri,int operation,List<Attribute> attributes,byte[] pdf,int jobId)throws IOException{
+        if(!uri.getScheme().equals("ipps") && !("127.0.0.1".equals(uri.getHost()) && operation==4 && pdf==null))throw new IOException("Direct printing requires IPPS. Choose Android Print for other devices.");
+        if(uri.getScheme().equals("ipps"))endpoint(uri.toString());
         int requestId=new java.security.SecureRandom().nextInt(Integer.MAX_VALUE-1)+1;
         byte[] prefix=encode(operation,requestId,uri.toString(),attributes,jobId);
         URL url=new URL(uri.getScheme().equals("ipps")?"https":"http",uri.getHost(),uri.getPort()==-1?631:uri.getPort(),uri.getRawPath());
-        HttpURLConnection connection=(HttpURLConnection)url.openConnection();connection.setConnectTimeout(10000);connection.setReadTimeout(operation==2?120000:15000);connection.setInstanceFollowRedirects(false);connection.setRequestMethod("POST");connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/ipp");connection.setFixedLengthStreamingMode(prefix.length+(pdf==null?0:pdf.length));
-        try{try(OutputStream out=connection.getOutputStream()){out.write(prefix);if(pdf!=null)out.write(pdf);}int code=connection.getResponseCode();if(code>=300&&code<400)throw new IOException(redirectMessage(uri,code,connection.getHeaderField("Location")));if(code!=200)throw new IOException("Printer HTTP "+code+". Check the IPP endpoint and printer access settings.");byte[] bytes=read(connection.getInputStream(),1024*1024);return decode(bytes,requestId);}finally{connection.disconnect();}
+        HttpURLConnection connection=(HttpURLConnection)url.openConnection(Proxy.NO_PROXY);connection.setConnectTimeout(10000);connection.setReadTimeout(operation==2?120000:15000);connection.setInstanceFollowRedirects(false);connection.setRequestMethod("POST");connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/ipp");connection.setFixedLengthStreamingMode(prefix.length+(pdf==null?0:pdf.length));
+        try{try(OutputStream out=connection.getOutputStream()){out.write(prefix);if(pdf!=null)out.write(pdf);}int code=connection.getResponseCode();if(code>=300&&code<400)throw new IOException(redirectMessage(uri,code,connection.getHeaderField("Location")));if(code!=200)throw new IOException("Printer HTTP "+code+". Check the IPP endpoint and printer access settings.");if(!"application/ipp".equalsIgnoreCase(connection.getContentType()))throw new IOException("This is not an IPP endpoint.");byte[] bytes=read(connection.getInputStream(),1024*1024);return decode(bytes,requestId);}finally{connection.disconnect();}
     }
     public static byte[] read(InputStream in,int limit)throws IOException{try(InputStream stream=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n,total=0;while((n=stream.read(b))!=-1){total+=n;if(total>limit)throw new IOException("Response exceeds safe size limit.");out.write(b,0,n);}return out.toByteArray();}}
     public static List<Attribute> settings(String sides,String edge,String orientation,String colour){
         boolean longEdge=edge.equals("left-right")==!orientation.equals("landscape");
-        return Arrays.asList(text(0x44,"media","iso_a4_210x297mm"),integer(0x21,"copies",1),integer(0x21,"number-up",1),integer(0x23,"orientation-requested",orientation.equals("landscape")?4:3),text(0x44,"sides",sides.equals("double")?(longEdge?"two-sided-long-edge":"two-sided-short-edge"):"one-sided"),text(0x44,"print-color-mode",colour.equals("colour")?"color":"monochrome"),integer(0x23,"print-quality",5));
+        return Arrays.asList(text(0x44,"media","iso_a4_210x297mm"),integer(0x21,"copies",1),integer(0x21,"number-up",1),integer(0x23,"orientation-requested",orientation.equals("landscape")?4:3),text(0x44,"sides",sides.equals("double")?(longEdge?"two-sided-long-edge":"two-sided-short-edge"):"one-sided"),text(0x44,"print-color-mode",colour.equals("colour")?"color":"monochrome"));
+    }
+    public static void check(Reply caps,List<Attribute> attrs)throws IOException{
+        if(caps.status!=0||!caps.has("document-format-supported","application/pdf")||!caps.has("media-supported","iso_a4_210x297mm"))throw new IOException("A4 PDF support was not confirmed.");
+        if((caps.number("printer-state")!=3&&caps.number("printer-state")!=4)||!caps.has("printer-is-accepting-jobs","\u0001"))throw new IOException("Printer stopped or not accepting jobs.");
+        for(Attribute a:attrs)if(a.name.equals("sides")||a.name.equals("print-color-mode")){
+            if(!caps.has(a.name+"-supported",new String(a.value,StandardCharsets.UTF_8)))throw new IOException("Printer does not advertise the requested sides or colour.");
+        }
     }
     public static void validate(URI uri,List<Attribute> attrs)throws IOException{
         Reply caps=request(uri,11,Collections.emptyList(),null,0);if(caps.status!=0)throw new IOException("Printer capability check failed: "+caps.status);
         if(!caps.has("document-format-supported","application/pdf"))throw new IOException("This printer does not advertise direct PDF printing. Use the vendor app; no document was sent.");
+        check(caps,attrs);
         Reply result=request(uri,4,attrs,null,0);if(result.status!=0)throw new IOException("Printer cannot honour every setting (IPP "+result.status+"). No document was sent.");
     }
 }

@@ -36,8 +36,8 @@ window.OrderService = (() => {
       const item = files[i];
       onProgress(i + 1, files.length, 0);
       let response;
-      try { response = await fetch(shopUrl('/api/uploads/' + encodeURIComponent(orderId) + '/' + encodeURIComponent(item.id) + '?name=' + encodeURIComponent(item.file.name)), {
-        method: 'POST', headers: { ...await authHeaders(user), 'Content-Type': 'application/octet-stream', 'X-File-Size': String(item.file.size) },
+      try { response = await fetch(shopUrl('/api/uploads/' + encodeURIComponent(orderId) + '/' + encodeURIComponent(item.id)), {
+        method: 'POST', headers: { ...await authHeaders(user), 'Content-Type': 'application/octet-stream', 'X-Document-Name': encodeURIComponent(item.file.name), 'X-File-Size': String(item.file.size) },
         body: item.file, signal: AbortSignal.timeout(120000)
       }); } catch { throw Error('Upload connection interrupted. Your files and settings stay here. Retry to continue the same checkout.'); }
       const data = await readResponse(response, 'Document upload failed. Please retry.');
@@ -99,15 +99,17 @@ window.OrderService = (() => {
     if (!type) throw Error('Use PDF or PNG for mobile printing.');
     if (!navigator.share || !navigator.canShare) throw Error('File sharing is unavailable in this browser. Use Download document and open it in the printer app.');
     const blob = await documentBlob(orderId, index, false, true);
-    const safeName = 'prepared-' + name.replace(/[\\/\u0000-\u001f]/g, '_').replace(/\.png$/i, '.pdf');
-    const file = new File([blob], safeName, { type: 'application/pdf' });
+    const safeName = 'prepared-print.pdf';
+    let file = new File([blob], safeName, { type: 'application/pdf' });
     if (!navigator.canShare({ files: [file] })) throw Error('This phone cannot share this file. Use Download document and open it in the printer app.');
     const expires = Date.now() + 120000;
+    const release=setTimeout(()=>{file=null;},120000);
     // Call on a SECOND tap: network fetches can consume Android's transient activation.
     // Sharing does not prove the document printed, so it never changes order status.
     return () => {
-      if (Date.now() > expires) throw Error('Prepared file expired. Prepare it again before sharing.');
-      return navigator.share({ files: [file] });
+      if (!file || Date.now() >= expires) throw Error('Prepared file expired. Prepare it again before sharing.');
+      const shared=file; file=null; clearTimeout(release);
+      return navigator.share({ files: [shared] });
     };
   }
   async function openForPrint(orderId, index, name) {
@@ -130,7 +132,12 @@ window.OrderService = (() => {
   const post = (path, body) => request(path, { method: 'POST', body: JSON.stringify(body) });
   return {
     configuration, upload, pay, download, openForPrint, preparePrintShare,
-    mobilePrint: (id, index, printer, studentPresent) => post('/operator/orders/' + encodeURIComponent(id) + '/mobile-print/' + index, { printer, studentPresent }),
+    printDevices: () => request('/operator/print-devices'),
+    pairDevice: label => post('/operator/print-devices/pairing',{label}),
+    revokeDevice: device => post('/operator/print-devices/'+encodeURIComponent(device)+'/revoke',{}),
+    printStatus: (id,index) => request('/operator/orders/'+encodeURIComponent(id)+'/mobile-print/'+index),
+    cancelPrint: (id,index) => post('/operator/orders/'+encodeURIComponent(id)+'/mobile-print/'+index+'/cancel',{}),
+    mobilePrint: (id,index,printer,studentPresent,device,largeConfirmed) => post('/operator/orders/'+encodeURIComponent(id)+'/mobile-print/'+index,{printer,studentPresent,device,largeConfirmed}),
     preparePayment: body => post('/payment-drafts', body),
     declarePayment: id => post(`/orders/${encodeURIComponent(id)}/declare-payment`, { paymentDeclared: true }),
     shop: () => request('/shop'),

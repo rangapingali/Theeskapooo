@@ -5,6 +5,109 @@
   const earningsPage = document.body.classList.contains('earnings-dashboard');
   const money = value => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(value / 100);
   const node = (tag, text, css) => { const el = document.createElement(tag); if (text !== undefined) el.textContent = text; if (css) el.className = css; return el; };
+  let devices = [];
+  async function refreshDevices(){
+    const list=$('#paired-list');
+    const result=await api.printDevices();
+    devices=result.devices;
+    list.replaceChildren();
+    if(!devices.length)list.append(node('p','No paired devices yet.'));
+    for(const d of devices){
+      const row=node('div'),remove=node('button','Revoke');
+      row.append(node('strong',d.label+' · '+d.platform+' · '+d.device.slice(0,8)),remove);
+      remove.onclick=async()=>{
+        if(!confirm('Revoke '+d.label+'? Jobs already sent may still print.'))return;
+        remove.disabled=true;
+        try{await api.revokeDevice(d.device);await refreshDevices();}
+        catch(e){message(e.message);remove.disabled=false;}
+      };
+      list.append(row);
+    }
+    document.querySelectorAll('.automation-options').forEach(el=>el.reloadDevices?.());
+  }
+  function setupDevices(){
+    const panel=$('#print-devices');
+    if(!panel||!api.printDevices)return;
+    panel.hidden=false;
+    $('#refresh-devices').onclick=()=>refreshDevices().catch(e=>message(e.message));
+    const output=$('#pair-result');let timeout;
+    $('#pair-device').onsubmit=async e=>{
+      e.preventDefault();
+      const submit=e.target.querySelector('button');
+      submit.disabled=true;
+      try{
+        const result=await api.pairDevice($('#device-label').value.trim());
+        output.textContent='Shop ID  '+result.shop+'\nCode  '+result.code+'\nEnter it privately on the device within 3 minutes, then refresh devices here.';
+        clearTimeout(timeout);timeout=setTimeout(()=>{output.textContent='Code expired. Refresh devices or create a new code.';},Math.max(0,Math.min(180000,result.expires-Date.now())));
+      }catch(error){output.textContent=error.message;}
+      finally{submit.disabled=false;}
+    };
+    refreshDevices().catch(e=>{$('#paired-list').textContent=e.message;});
+  }
+  function deviceControls(panel,order,index,select,sideCount){
+    const s=order.files[index].settings;
+    const label=node('label','Paired device'),picker=node('select'),info=node('output',undefined,'device-info');
+    const actions=node('div',undefined,'device-actions'),direct=node('button','Print with Android helper','primary-action');
+    const check=node('button','Check status'),cancel=node('button','Withdraw request');
+    const manual=!window.ShopContext?.external&&s.colour==='colour'&&s.sides==='double';
+    const blocked=preview||order.documentsDeleted||!paid(order)||order.uid===actor.uid||!['accepted','printing'].includes(order.status)||manual;
+    let launch=null,locked=false;
+    const choice=()=>devices.find(d=>d.device===picker.value);
+    const update=()=>{
+      launch=null;
+      direct.disabled=blocked||!choice()||locked;
+      direct.textContent=manual?'Colour duplex · turn sheets manually':choice()?.platform==='windows'?'Send to Windows bridge':'Print with Android helper';
+    };
+    panel.reloadDevices=()=>{
+      const last=picker.value;picker.replaceChildren();
+      if(!devices.length||devices.length>1){const placeholder=node('option',devices.length?'Choose a device':'Pair a device in Print devices');placeholder.value='';picker.append(placeholder);}
+      for(const d of devices){
+        const o=node('option',d.label+' · '+d.platform+' · '+d.device.slice(0,8));o.value=d.device;picker.append(o);
+      }
+      if(devices.some(d=>d.device===last))picker.value=last;
+      update();
+    };
+    panel.reloadDevices();label.append(picker);picker.onchange=select.onchange=update;
+    const status={
+      none:'No device request.',issued:'Waiting for device confirmation. You can withdraw before download.',
+      expired:'Ticket expired before download.',cancelled:'Withdrawn before download.',
+      claimed:'Download authorised. Submission unknown. Check the print queue.',
+      submitted:'Submitted. Inspect the sheets before marking ready.',
+      handoff:'Print dialog or share menu opened. Check the receiving app and output.',
+      uncertain:'Print status unknown. Check the device and printer before any reprint.'
+    };
+    function show(state){
+      info.textContent=status[state]||'Status unknown. Check the device.';
+      cancel.hidden=state!=='issued';locked=!['none','expired','cancelled','issued'].includes(state);
+      if(state!=='issued'||!launch)update();
+    }
+    cancel.hidden=true;check.disabled=preview;
+    let revision=0;
+    check.onclick=async()=>{const seen=++revision;try{const result=await api.printStatus(order.id,index);if(seen===revision)show(result.state);}catch(e){if(seen===revision)info.textContent=e.message;}};
+    cancel.onclick=async()=>{revision++;try{show((await api.cancelPrint(order.id,index)).state);}catch(e){info.textContent=e.message;}};
+    direct.onclick=async()=>{
+      revision++;
+      if(launch){window.location.href=launch;launch=null;direct.disabled=true;info.textContent='Check the helper and confirm there. Check status before retrying.';return;}
+      const device=choice();if(!device||locked)return;
+      const big=sideCount>=100||s.copies>=20;
+      if(order.paymentPreference==='offline'&&!confirm('Is the customer here at the printer?'))return;
+      if(big&&!confirm('Large job · '+sideCount+' printed sides, '+s.copies+' copies. Continue?'))return;
+      direct.disabled=picker.disabled=select.disabled=true;
+      try{
+        if(device.platform==='android'&&!/Android/i.test(navigator.userAgent))throw Error('Open the order desk on the paired phone.');
+        const job=await api.mobilePrint(order.id,index,select.value,true,device.device,big);
+        cancel.hidden=false;
+        if(device.platform==='windows'){
+          info.textContent='On '+device.label+', press Enter in the bridge, select the printer and confirm within 3 minutes.';locked=true;return;
+        }
+        launch='intent://print?id='+encodeURIComponent(job.id)+'&index='+job.index+'&shop='+encodeURIComponent(job.shop)+'&device='+encodeURIComponent(job.device)+'#Intent;scheme=theeskapooo;package=in.techtitans.printbridge;S.ticket='+encodeURIComponent(job.ticket)+';end';
+        direct.textContent='Open helper & review';info.textContent='Open within 3 minutes. Select the actual printer in the helper or print service.';
+      }catch(error){info.textContent=error.message;}
+      finally{picker.disabled=select.disabled=false;direct.disabled=locked;}
+    };
+    panel.addEventListener('toggle',()=>{if(panel.open&&!preview&&api.printStatus)check.click();});
+    actions.append(direct,check,cancel);panel.append(label,actions,info);
+  }
   let declarationMode = false;
   let orders = [], actor, allowed = false, busy = false, loading = false, filter = 'all';
   let earningsTimer;
@@ -352,28 +455,15 @@
         row.append(node('strong', window.ShopContext?.external ? 'Use your shop printer app' : s.colour === 'colour' ? 'Canon G3770 · Canon PRINT · Colour' : 'KYOCERA Print · TASKalfa MZ3200i / 3212i · B&W', 'printer-destination'));
         const canPrepare = !preview && !order.documentsDeleted && ['accepted','printing','ready'].includes(order.status) && paid(order) && order.uid !== actor.uid && !(order.paymentPreference === 'offline' && order.status === 'accepted');
         const automation = node('details', undefined, 'automation-options');
-        automation.append(node('summary', 'Optional printer automation'));
+        automation.append(node('summary', 'Print with a paired device'));
         if (/\.(pdf|png)$/i.test(file.name)) {
-          const route = node('label','Printer for this document'); const select=node('select');
+          const route = node('label','Suggested printer · confirm on device'); const select=node('select');
           const sideCount=printedSides(s,image);
           const threshold=largeJobThreshold();
           const choices=s.colour==='colour'?[['canon','Canon G3770 · Colour']]:[['kyocera-new','MZ3200i · Large jobs'],['kyocera-old','3212i · Small jobs']];
           choices.forEach(([value,label])=>{const option=node('option',label);option.value=value;select.append(option);});
-          select.value=s.colour==='colour'?'canon':sideCount>=threshold?'kyocera-new':'kyocera-old';route.append(select);automation.append(route);
-          const direct=node('button','Print with Android helper','primary-action');
-          direct.disabled=preview||order.documentsDeleted||!paid(order)||order.uid===actor.uid||!['accepted','printing'].includes(order.status)||(s.colour==='colour'&&s.sides==='double');
-          if(s.colour==='colour'&&s.sides==='double')direct.textContent='Colour duplex: use manual options below';
-          let launch=null;select.addEventListener('change',()=>{launch=null;direct.textContent='Print with Android helper';});
-          direct.addEventListener('click',async()=>{
-            if(launch){window.location.href=launch;launch=null;direct.textContent='Check helper / printer';direct.disabled=true;return;}
-            direct.disabled=true;
-            try{
-              if(!/Android/i.test(navigator.userAgent))throw Error('Use the installed THEESKAPOOO Print helper on the shop Android phone. Manual options are below.');
-              const job=await api.mobilePrint(order.id,index,select.value,order.paymentPreference!=='offline'||window.confirm('Is the student present at the printer?'));
-              launch='intent://print?id='+encodeURIComponent(job.id)+'&index='+job.index+'#Intent;scheme=theeskapooo;package=in.techtitans.printbridge;S.ticket='+encodeURIComponent(job.ticket)+';end';
-              direct.textContent='Open helper & print';message('Printer selected. Open the installed helper to send this job. The helper checks every setting before submission.');
-            }catch(error){message(error.message);}finally{direct.disabled=false;}
-          });automation.append(direct);
+          select.value=s.colour==='colour'?'canon':sideCount>=threshold?'kyocera-new':'kyocera-old';if(window.ShopContext?.external){select.replaceChildren(new Option('System','system'));}else{route.append(select);automation.append(route);}
+          deviceControls(automation,order,index,select,sideCount);
         }
         const manual=node('section',undefined,'manual-print-options');manual.append(node('h3','Print using the shop app'));row.append(manual);
         const extra=node('details',undefined,'extra-file-options');extra.append(node('summary','Other file options'));
@@ -382,7 +472,7 @@
           manual.append(node('strong', instruction, 'prepared-print-settings'));
           if (s.colour === 'colour' && s.sides === 'double') row.append(node('span', window.ShopContext?.external ? 'Check whether your colour printer supports duplex. If not, turn sheets manually in the printer app and check both sides.' : 'Canon double-sided colour: turn paper over manually. Follow the Canon workflow and check both sides before marking ready.', 'manual-page-warning'));
           const prepared = node('button', 'Download ready-to-print PDF', 'primary-action'); prepared.disabled = !canPrepare;
-          prepared.addEventListener('click', async () => { prepared.disabled = true; prepared.textContent = 'Preparing PDF…'; try { await api.download(order.id, index, 'prepared-print.pdf', true); message(instruction); } catch (error) { message(error.message); } finally { prepared.disabled = !canPrepare; prepared.textContent = 'Download ready-to-print PDF'; } });
+          prepared.addEventListener('click', async () => { if(!confirm('This saves a local copy. Use a trusted device and delete the file after printing. Continue?'))return; prepared.disabled = true; prepared.textContent = 'Preparing PDF…'; try { await api.download(order.id, index, 'prepared-print.pdf', true); message(instruction); } catch (error) { message(error.message); } finally { prepared.disabled = !canPrepare; prepared.textContent = 'Download ready-to-print PDF'; } });
           manual.append(prepared);
         }
         if (/\.(pdf|png)$/i.test(file.name) && navigator.share && navigator.canShare) {
@@ -405,7 +495,7 @@
         if (file.pageCountSource === 'manual') row.append(node('strong', 'Student-entered page count: ' + s.pages + ' — check the file before printing.', 'manual-page-warning'));
         const download = node('button', preview ? 'Preview file unavailable' : '↓ Download document', 'secondary-action document-download'); download.disabled = !canPrepare;
         if (order.documentsDeleted || order.status === 'collected') { download.disabled = true; download.textContent = 'File deleted after collection'; }
-        download.addEventListener('click', async () => { download.disabled = true; download.textContent = 'Downloading…'; try { await api.download(order.id, index, file.name); acknowledge(order); card.classList.remove('new-order'); card.querySelector('.new-order-badge')?.remove(); } catch (error) { message(error.message); } finally { download.disabled = !canPrepare; download.textContent = '↓ Download document'; } }); extra.append(download);
+        download.addEventListener('click', async () => { if(!confirm('Save the original on this device? Delete the local copy after printing.'))return; download.disabled = true; download.textContent = 'Downloading…'; try { await api.download(order.id, index, file.name); acknowledge(order); card.classList.remove('new-order'); card.querySelector('.new-order-badge')?.remove(); } catch (error) { message(error.message); } finally { download.disabled = !canPrepare; download.textContent = '↓ Download document'; } }); extra.append(download);
         if (/\.(pdf|png|jpe?g|webp)$/i.test(file.name)) {
           const print = node('button', 'Preview prepared PDF ↗', 'secondary-action document-print'); print.disabled = /\.(pdf|png)$/i.test(file.name) ? !canPrepare : preview || order.documentsDeleted || order.status === 'collected';
           print.addEventListener('click', async () => {
@@ -415,7 +505,7 @@
             finally { print.disabled = false; print.textContent = 'Preview prepared PDF ↗'; }
           }); extra.append(print);
         }
-        row.append(extra);if(!window.ShopContext?.external)row.append(automation);
+        row.append(extra);if(automation.childElementCount>1)row.append(automation);
         content.append(row);
       });
       content.append(node('p', `Pickup: ${order.pickupTime ? new Date(order.pickupTime).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST' : 'When ready'}`, 'order-key-details'));
@@ -490,6 +580,7 @@
         const adminLink=document.getElementById('operator-admin-link');if(adminLink)adminLink.hidden=!access.isAdmin||!!window.ShopContext?.external;
         const qrLink=$('.customer-qr-link');if(qrLink){qrLink.hidden=!allowed;if(!window.ShopContext?.external)qrLink.href='shop-home.html?shop=kitsw';}
         if(!allowed){$('#operator-banner').textContent='This account does not have access to this counter. Log out and use the assigned shop email.';render();return;}
+        setupDevices();
         if (api.configuration) { const configuration = await api.configuration(); declarationMode = configuration.paymentMode === 'self_declared'; }
         const paymentCount = $('#count-payments');
         if (paymentCount) paymentCount.closest('.panel').hidden = declarationMode;

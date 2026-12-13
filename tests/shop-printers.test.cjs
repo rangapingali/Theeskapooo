@@ -28,7 +28,7 @@ test('phone print handoff requires an authenticated fetch and a separate share g
  try{
   const send=await w.OrderService.preparePrintShare('order',0,'notes.pdf');
   assert.equal(shares.length,0);assert.equal(requests[0].options.headers.Authorization,'Bearer test-token');
-  await send();assert.equal(shares.length,1);assert.equal(shares[0].files[0].name,'prepared-notes.pdf');assert.equal(requests.length,1);assert.match(requests[0].url,/prepared=1$/);
+  await send();assert.equal(shares.length,1);assert.equal(shares[0].files[0].name,'prepared-print.pdf');assert.equal(requests.length,1);assert.match(requests[0].url,/prepared=1$/);
   await assert.rejects(w.OrderService.preparePrintShare('order',0,'notes.docx'),/PDF or PNG/);
   w.navigator.canShare=()=>false;await assert.rejects(w.OrderService.preparePrintShare('order',0,'notes.pdf'),/Download document/);
   w.fetch=async()=>({ok:false,json:async()=>null});await assert.rejects(w.OrderService.preparePrintShare('order',0,'notes.pdf'),/could not be opened/);

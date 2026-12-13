@@ -59,6 +59,7 @@ app.post('/api/orders', async (req, res) => {
         const inspected = Object.values(session.files || {}).find(f => f.path === file.path && f.size === file.size);
         if (!inspected || (!Number.isInteger(inspected.pages) && inspected.pageCountSource !== 'manual')) throw failure(400, 'Document has not been checked. Upload the file again.');
         if (inspected.pageCountSource !== 'manual' && inspected.pages !== file.settings.pages) throw failure(409, 'The page count does not match the document. Select the file again to update your price.');
+        if(inspected.sha256)file.sha256=inspected.sha256;
         file.pageCountSource = inspected.pageCountSource === 'manual' ? 'manual' : 'automatic';
       }
     }

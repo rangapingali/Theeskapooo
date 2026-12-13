@@ -9,7 +9,7 @@ $platform=Join-Path $sdk 'platform\android-35\android.jar'
 $tools=Get-ChildItem -LiteralPath (Join-Path $sdk 'tools') -Directory | Select-Object -First 1
 if(!$tools -or !(Test-Path -LiteralPath $platform)){throw 'Install the verified Android platform/build tools first.'}
 $toolRoot=$tools.FullName
-$out=Join-Path $project 'build'
+$out=Join-Path $project ('build\'+[guid]::NewGuid().ToString('N'))
 $private=Join-Path $project 'private'
 New-Item -ItemType Directory -Force -Path $out,(Join-Path $out 'classes'),(Join-Path $out 'dex'),$private | Out-Null
 $java=Join-Path $JavaRoot 'bin\java.exe'
@@ -39,7 +39,7 @@ if(!(Test-Path -LiteralPath $key)){
   & (Join-Path $JavaRoot 'bin\keytool.exe') -genkeypair -keystore $key -storepass:file $pass -keypass:file $pass -alias helper -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=Tech Titans Local Printer Test'
   if($LASTEXITCODE -ne 0){throw 'Local signing key creation failed'}
 }
-$apk=Join-Path $out 'THEESKAPOOO-Print-test.apk'
+$apk=Join-Path $project 'build\THEESKAPOOO-Shop.apk'
 & $java --enable-native-access=ALL-UNNAMED -jar (Join-Path $toolRoot 'lib\apksigner.jar') sign --ks $key --ks-key-alias helper --ks-pass "file:$pass" --out $apk $aligned
 if($LASTEXITCODE -ne 0){throw 'APK signing failed'}
 & $java --enable-native-access=ALL-UNNAMED -jar (Join-Path $toolRoot 'lib\apksigner.jar') verify --verbose $apk

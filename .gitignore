@@ -31,3 +31,5 @@ android-helper/local.properties
 android-helper/private/
 *.jks
 *.keystore
+
+bridge/build/

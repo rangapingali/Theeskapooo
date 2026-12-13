@@ -12,8 +12,8 @@ test('uploads enforce session ownership, body size, expiry and closed-order prot
   app.use((error, req, res, next) => res.status(error.httpStatus || 500).json({ error: error.message }));
   const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   const order = randomUUID(), file = randomUUID();
-  const url = `http://127.0.0.1:${server.address().port}/api/uploads/${order}/${file}?name=notes.pdf`;
-  const send = (uid = 'student', size = 3) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Size': String(size), 'X-User': uid }, body: Buffer.from('pdf') });
+  const url = `http://127.0.0.1:${server.address().port}/api/uploads/${order}/${file}`;
+  const send = (uid = 'student', size = 3) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Size': String(size), 'X-User': uid, 'X-Document-Name': encodeURIComponent('notes.pdf') }, body: Buffer.from('pdf') });
   try {
     assert.equal((await send('student', 4)).status, 400);
     assert.equal((await send()).status, 201);
@@ -22,7 +22,7 @@ test('uploads enforce session ownership, body size, expiry and closed-order prot
     assert.equal(allowance.bytes, 3, 'retries do not charge the same file again');
     assert.equal(allowance.count, 1);
     allowance.bytes = 100 * 1024 * 1024;
-    const extra = await fetch(url.replace(file, randomUUID()), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Size': '3' }, body: Buffer.from('pdf') });
+    const extra = await fetch(url.replace(file, randomUUID()), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Size': '3','X-Document-Name':'more.pdf' }, body: Buffer.from('pdf') });
     assert.equal(extra.status, 429, 'additional files cannot exceed the daily byte allowance');
     assert.equal(writes, 2);
     assert.equal((await send('other')).status, 409);

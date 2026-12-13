@@ -149,7 +149,9 @@ module.exports = function manualRoutes(app, deps) {
       if (order.paymentPreference === 'offline' && order.status === 'accepted') throw fail(409, 'Confirm the student is present and mark printing first.');
       const chunks = []; let size = 0;
       for await (const chunk of bucket.file(file.path, { generation: file.generation }).createReadStream()) { size += chunk.length; if (size > 25*1024*1024) throw fail(413, 'Document too large.'); chunks.push(chunk); }
-      const pdf = await require('./shop-print-pdf.cjs').prepare(Buffer.concat(chunks), file.name, file.settings);
+      const source=Buffer.concat(chunks);
+      if(file.sha256&&crypto.createHash('sha256').update(source).digest('hex')!==file.sha256)throw fail(409,'Document integrity check failed.');
+      const pdf = await require('./shop-print-pdf.cjs').prepare(source, file.name, file.settings);
       res.set('Cache-Control','no-store'); res.set('Content-Type','application/pdf'); res.set('Content-Disposition','inline; filename="prepared-print.pdf"'); return res.send(pdf);
     }
     if (req.query.printPreview === '1' && /\.(png|jpe?g|webp)$/i.test(file.name)) {

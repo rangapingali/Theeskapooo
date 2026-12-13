@@ -5,7 +5,11 @@ module.exports = function registerUploads(app, { db, bucket, inspectDocument = r
   const fail = (status, message) => Object.assign(new Error(message), { httpStatus: status });
   app.post('/api/uploads/:orderId/:fileId', (req, res, next) => {
     if (!idPattern.test(req.params.orderId) || !idPattern.test(req.params.fileId)) return next(fail(400, 'Invalid upload identifier.'));
-    const size = Number(req.get('x-file-size')), name = req.query.name;
+    const size = Number(req.get('x-file-size'));
+    let name=req.query.name; // Older clients sent it in the URL.
+    if(req.get('x-document-name')){
+      try{name=decodeURIComponent(req.get('x-document-name'));}catch{return next(fail(400,'Check the filename.'));}
+    }
     if (typeof name !== 'string' || name.length > 240 || !Number.isInteger(size)) return next(fail(400, 'Choose a PDF or PNG up to 25 MB.'));
     const formatError = core.shopFileError({ name, size });
     if (formatError) return next(fail(400, formatError));
@@ -41,7 +45,7 @@ module.exports = function registerUploads(app, { db, bucket, inspectDocument = r
     await db.runTransaction(async tx => {
       const latest = (await tx.get(session)).data();
       if (latest?.state !== 'open' || latest.uid !== req.student.uid) throw fail(409, 'Upload session closed. Refresh your order.');
-      tx.set(session, { ...latest, files: { ...latest.files, [req.params.fileId]: { ...file, pages, pageCountSource: pages === null ? 'manual' : 'automatic' } } });
+      tx.set(session, { ...latest, files: { ...latest.files, [req.params.fileId]: { ...file, sha256: require('node:crypto').createHash('sha256').update(req.body).digest('hex'), pages, pageCountSource: pages === null ? 'manual' : 'automatic' } } });
     });
     } catch (error) {
       // Cleanup may finish while the storage upload is in flight. Do not orphan that object.

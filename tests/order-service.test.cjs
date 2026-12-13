@@ -16,7 +16,10 @@ test('checkout API handles cold-start HTML and failed uploads without reporting 
     await assert.rejects(w.OrderService.upload([{id:'test',file:{name:'test.pdf'},settings:{pages:1}}],'order',()=>{}),/files and settings stay here/);
     w.fetch=async()=>({ok:false,json:async()=>({error:'Shop is paused'})});
     await assert.rejects(w.OrderService.create({}),/Shop is paused/);
-    w.fetch=async()=>({ok:true,json:async()=>({pages:1})});
+    let upload;
+    w.fetch=async(url,options)=>{upload={url,options};return {ok:true,json:async()=>({pages:1})};};
     await assert.rejects(w.OrderService.upload([{id:'test',file:{name:'test.pdf'},settings:{pages:1}}],'order',()=>{}),/Upload was not confirmed/);
+    assert.doesNotMatch(upload.url,/test\.pdf/);
+    assert.equal(upload.options.headers['X-Document-Name'],'test.pdf');
   } finally {w.close();}
 });
