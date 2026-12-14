@@ -139,26 +139,35 @@ class ShopBridge {
             }
         }
     }
-    static void Receive(){
+    static string Choose(){
+        var names=Printers();
+        Console.WriteLine("Choose the physical printer for this session. Only use a trusted Windows driver.");
+        for(int i=0;i<names.Count;i++)Console.WriteLine("{0}. {1}",i+1,names[i]);
+        if(names.Count==0){Console.WriteLine("No eligible printer. Check the driver and turn off Keep printed documents.");return null;}
+        Console.Write("Printer number (Enter cancels): ");
+        int n;if(!Int32.TryParse(Console.ReadLine(),out n)||n<1||n>names.Count)return null;
+        return names[n-1];
+    }
+    static void TestSheet(string printer){
+        using(var doc=Configure(printer,"bw","single","portrait","left-right")){
+            doc.PrintPage+=(sender,e)=>{
+                e.Graphics.DrawString("THEESKAPOOO    /    Test page\n\nA4    1 copy    Black and white",SystemFonts.DefaultFont,Brushes.Black,55,55);
+                e.Graphics.DrawRectangle(Pens.Black,30,30,650,900);
+                e.HasMorePages=false;
+            };
+            doc.Print();
+        }
+    }
+    static void Receive(string printer){
         dynamic job=Call("next",null,new {})["job"];
-        if(job==null){Console.WriteLine("No pending request. Select this PC in the order desk.");return;}
+        if(job==null)return;
         string id=job["id"],ticket=job["ticket"];int index=job["index"];
         var request=new {id,index};
         dynamic info=Call("manifest",ticket,request),s=info["settings"];
-        Console.WriteLine("Order {0} / file {1} / {2} sides / A4 / {3} / {4} / {5} / {6}",id.Substring(0,8),index+1,info["printedSides"],s["colour"],s["sides"],s["orientation"],s["duplexEdge"]);
-        string hint=info["printer"];
-        if(hint!="system")Console.WriteLine("Suggested printer: "+(hint=="canon"?"Canon G3770":hint=="kyocera-new"?"TASKalfa MZ3200i":"TASKalfa 3212i"));
-        Console.WriteLine("Use the shop-approved queue only. Queues retaining printed jobs are excluded.");
-        var names=Printers();
-        for(int i=0;i<names.Count;i++)Console.WriteLine("{0}. {1}",i+1,names[i]);
-        if(names.Count==0){Console.WriteLine("No eligible queue. Check Windows drivers and printer status.");return;}
-        Console.Write("Choose a trusted physical printer by number or Enter to leave pending: ");
-        int n;if(!Int32.TryParse(Console.ReadLine(),out n)||n<1||n>names.Count)return;
-        string printer=names[n-1];
+        Require(info["automatic"]==true && info["printer"]=="system" && s["size"]=="A4");
+        Require(info["printedSides"]>=1 && info["printedSides"]<=2000);
+        Console.WriteLine("Receiving {0} sides / {1} / {2}",info["printedSides"],s["colour"],s["sides"]);
         using(PrintDocument doc=Configure(printer,s["colour"],s["sides"],s["orientation"],s["duplexEdge"])){
-            string check=info["large"]?"PRINT LARGE":"PRINT";
-            Console.Write("Type "+check+" to send to "+printer+" or Enter to leave pending: ");
-            if(Console.ReadLine()!=check)return;
             string state="uncertain";byte[] bytes=null;
             try{
                 bytes=Post("redeem",ticket,request);
@@ -180,18 +189,49 @@ class ShopBridge {
                 Console.WriteLine("Windows PDF rendering passed. Eligible queues: "+Printers().Count);return 0;
             }
             ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+            Console.WriteLine("T = print one A4 test page without signing in | Enter = shop orders");
+            var first=Console.ReadLine();
+            if(first==null)return 0;
+            if(String.Equals(first,"T",StringComparison.OrdinalIgnoreCase)){
+                string test=Choose();
+                if(test!=null){
+                    TestSheet(test);
+                    Console.WriteLine("Sent to Windows. Inspect the page. Enter to exit.");
+                    Console.ReadLine();
+                }
+                return 0;
+            }
+            if(first.Length!=0)return 0;
             if(File.Exists(vault)){
                 var keys=Encoding.ASCII.GetString(ProtectedData.Unprotect(File.ReadAllBytes(vault),null,DataProtectionScope.CurrentUser)).Split(' ');
                 shop=keys[0];device=keys[1];secret=keys[2];
             }else Pair();
             while(true){
-                Console.WriteLine(shop+" / "+device.Substring(0,8)+"   Enter = receive job | P = pair again | Q = quit");
+                Console.WriteLine(shop+" / "+device.Substring(0,8)+"   Enter = start | P = pair again | Q = quit");
                 string action=Console.ReadLine();if(action==null||action.ToUpperInvariant()=="Q")return 0;
                 if(action.ToUpperInvariant()=="P"){Pair();continue;}
-                if(action.Length==0)try{Receive();}catch{Console.WriteLine("Request failed. Check pairing, driver capabilities and queue before retrying.");}
+                if(action.Length!=0)continue;
+                string printer=Choose();if(printer==null)continue;
+                Console.WriteLine("T = send one test page | Enter = skip");
+                if(String.Equals(Console.ReadLine(),"T",StringComparison.OrdinalIgnoreCase))TestSheet(printer);
+                Console.WriteLine("Type START to allow Print taps from "+shop+" to send jobs to "+printer+" for up to 8 hours.");
+                if(Console.ReadLine()!="START")continue;
+                Console.WriteLine("Ready. Keep this window open. Press Q to stop after the current job.");
+                var session=System.Diagnostics.Stopwatch.StartNew();
+                try{
+                    while(session.Elapsed.TotalHours<8){
+                        if(Console.KeyAvailable && Console.ReadKey(true).Key==ConsoleKey.Q)break;
+                        Receive(printer);
+                        System.Threading.Thread.Sleep(5000);
+                    }
+                }catch{
+                    Console.WriteLine("Paused. Inspect the print queue and sheets. Check connection, printer settings and pairing. Withdraw any unsent request at the desk.");
+                }
             }
         }catch(Exception error){
-            Console.Error.WriteLine("Setup failed ("+error.GetType().Name+"). Verify Windows, pairing and HTTPS connectivity.");return 1;
+            Console.Error.WriteLine("Setup failed ("+error.GetType().Name+"). Check the printer, driver and connection. Enter to exit.");
+            if(!Console.IsInputRedirected)Console.ReadLine();
+            return 1;
         }
     }
 }

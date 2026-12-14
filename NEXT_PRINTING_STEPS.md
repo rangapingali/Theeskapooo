@@ -1,8 +1,10 @@
-# Shop printing rollout
+# THEESKAPOOO Shop 0.4
 
-Download the [complete pilot kit](downloads/printing-0.3/THEESKAPOOO-Pilot.zip) or choose the [Android APK](downloads/printing-0.3/THEESKAPOOO-Shop.apk) or [Windows bridge](downloads/printing-0.3/ShopBridge.exe). On GitHub, select **Download raw file**. Compare the saved file with its [SHA-256 checksum](downloads/printing-0.3/SHA256.txt). The APK is locally signed and the Windows executable is unsigned. Keep device security protections enabled. Physical printer tests are pending.
+**Test before taking orders.** The [Android APK](downloads/printing-0.4/THEESKAPOOO-Shop.apk) is locally signed. The [Windows bridge](downloads/printing-0.4/ShopBridge.exe) is unsigned. Use only trusted builds. [Check the hashes](downloads/printing-0.4/SHA256.txt) and keep device protections enabled. If software is blocked, use the [browser](https://theeskapooo.onrender.com/shop-login.html) and confirm in the PDF viewer or printer app.
 
-1. Deploy the server and web changes together. The clients use the HTTPS Render site. Keep the existing browser-to-printer-app workflow available during rollout.
-2. Install the [Android shop helper](android-helper/README.md) or start the [Windows bridge](bridge/README.md). Use only the new pilot builds.
-3. Pair using **Order desk → Print devices**. Review an order and select **Print with a paired device**. Choose the physical printer locally.
-4. Run the [compatibility and safety checklist](PRINTING.md) with synthetic documents before printing customer files.
+1. **Android with Wi-Fi** — Open the APK on the printer’s network. Tap **Printer setup → Find printers**. Select your printer and print one test sheet. If needed, choose **Find through Android printing**. No account is needed for the test.
+2. **USB or Windows** — Print a Windows test page first. Run ShopBridge.exe, type **T**, press Enter and select the printer number. This test also works without an account.
+3. **Live shop** — Register a shop with a verified owner email and wait for admin approval. Open its order desk. For Android tap **Connect this phone** and repeat Printer setup to save the shop printer. For a PC follow the [one-time pairing steps](bridge/README.md).
+4. **Each order** — Verify payment. For cash, match the customer and mark printing first. Open the order and tap **Print** once per file. Confirm any system prompt. Check the sheets before marking ready.
+
+Direct printing needs a tested secure IPPS printer or a running paired PC. Other printers may require confirmation or a compatible service. Test real paper before promising support. [Details and troubleshooting](PRINTING.md).

@@ -11,12 +11,12 @@ import java.util.function.Consumer;
 final class Discovery implements NsdManager.DiscoveryListener {
     private final NsdManager nsd;
     private final Handler main=new Handler(Looper.getMainLooper());
-    private final Consumer<List<String>> complete;
+    private final Consumer<Map<String,String>> complete;
     private final Queue<NsdServiceInfo> pending=new ArrayDeque<>();
-    private final Set<String> endpoints=new LinkedHashSet<>();
+    private final Map<String,String> endpoints=new LinkedHashMap<>();
     private boolean stopped, resolving;
     private int found;
-    Discovery(NsdManager manager, Consumer<List<String>> callback){nsd=manager;complete=callback;}
+    Discovery(NsdManager manager, Consumer<Map<String,String>> callback){nsd=manager;complete=callback;}
     void start(){
         try{nsd.discoverServices("_ipps._tcp.",NsdManager.PROTOCOL_DNS_SD,this);main.postDelayed(this::stop,8000);}
         catch(RuntimeException e){stop();}
@@ -24,7 +24,7 @@ final class Discovery implements NsdManager.DiscoveryListener {
     void stop(){
         if(stopped)return;stopped=true;
         try{nsd.stopServiceDiscovery(this);}catch(RuntimeException ignored){}
-        complete.accept(new ArrayList<>(endpoints));
+        complete.accept(new LinkedHashMap<>(endpoints));
     }
     public void onDiscoveryStarted(String s){}
     public void onDiscoveryStopped(String s){}
@@ -44,7 +44,9 @@ final class Discovery implements NsdManager.DiscoveryListener {
                     byte[] txt=s.getAttributes().get("rp");
                     if(txt!=null&&txt.length<=120){
                         String path=new String(txt,StandardCharsets.US_ASCII).replaceFirst("^/","");
-                        endpoints.add(Ipp.endpoint("ipps://"+s.getHost().getHostAddress()+":"+s.getPort()+"/"+path).toString());
+                        String address=Ipp.endpoint("ipps://"+s.getHost().getHostAddress()+":"+s.getPort()+"/"+path).toString();
+                        String name=s.getServiceName().replaceAll("[^a-zA-Z0-9 ._()-]","").trim();
+                        endpoints.put(address,name.substring(0,Math.min(name.length(),55))+" · "+s.getHost().getHostAddress());
                     }
                 }catch(Exception ignored){}
                 resolving=false;next();

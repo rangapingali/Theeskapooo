@@ -10,6 +10,7 @@ public class IppTest {
   check(Ipp.endpoint("ipps://192.168.1.15:631/ipp/print").getHost().equals("192.168.1.15"));
   for(String raw:Arrays.asList("ipp://192.168.1.15:631/ipp","http://192.168.1.15/ipp","ipps://127.0.0.1:631/ipp","ipps://8.8.8.8:631/ipp","ipps://user:password@192.168.1.15/ipp","ipp://printer.example/ipp","ipps://192.168.1.15:22/ipp","ipps://192.168.001.15:631/ipp"))reject(raw);
   URI source=new URI("ipps://192.168.1.50:631/ipp/print");
+  try{Ipp.request(source,2,Collections.emptyList(),new byte[1],0);throw new AssertionError();}catch(IOException expected){check(expected.getMessage().contains("Test the printer"));}
   check(Ipp.redirectMessage(source,307,"https://192.168.1.50:443/printers/lp1").contains("ipps://192.168.1.50:443/printers/lp1"));
   check(!Ipp.redirectMessage(source,307,"https://evil.example/login?token=secret").contains("secret"));
   check(Ipp.redirectMessage(source,307,null).contains("did not provide"));

@@ -1,8 +1,8 @@
-# THEESKAPOOO Print for Android
+# THEESKAPOOO Shop 0.4 for Android
 
 The supervised pilot uses Android 8.0 or later (API 26, target 35). Install only **THEESKAPOOO-Shop.apk** from the trusted build folder after comparing its SHA-256 checksum. It supersedes the old diagnostic APK. Keep Play Protect enabled and follow the shop's installation policy. This is a locally signed build without Play Store review.
 
-Open the shop order desk and follow [pairing, printing and safe cancellation](../PRINTING.md). Android Print is the default. Enable a trusted service in Android's printing settings. The helper uses the system picker, can discover secure IPPS printers on the LAN, and can share a prepared PDF with a trusted manufacturer app. If the matching printer or certificate is unavailable, use Android Print or the manual workflow. No printer credentials are required.
+Open **Printer setup → Find printers** to test without customer data. For orders, sign in and choose **Open order desk → Connect this phone**. Test your printer after pairing. See [setup and compatibility](../PRINTING.md). The shop web interface needs a current Android System WebView and internet connection.
 
 Run `powershell.exe -NoProfile -File .\android-helper\build.ps1` from the project root with the Android 35 platform and Build Tools in the layout described by the script. Set the SDK and Java roots if necessary. Keep `private/` and all signing credentials outside Git. Back up the signing key privately. Only the signed APK may be transferred.
 

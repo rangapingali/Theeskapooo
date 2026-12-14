@@ -137,7 +137,7 @@ window.OrderService = (() => {
     revokeDevice: device => post('/operator/print-devices/'+encodeURIComponent(device)+'/revoke',{}),
     printStatus: (id,index) => request('/operator/orders/'+encodeURIComponent(id)+'/mobile-print/'+index),
     cancelPrint: (id,index) => post('/operator/orders/'+encodeURIComponent(id)+'/mobile-print/'+index+'/cancel',{}),
-    mobilePrint: (id,index,printer,studentPresent,device,largeConfirmed) => post('/operator/orders/'+encodeURIComponent(id)+'/mobile-print/'+index,{printer,studentPresent,device,largeConfirmed}),
+    mobilePrint: (id,index,printer,studentPresent,device,largeConfirmed) => post('/operator/orders/'+encodeURIComponent(id)+'/mobile-print/'+index,{printer,studentPresent,device,largeConfirmed,automatic:true}),
     preparePayment: body => post('/payment-drafts', body),
     declarePayment: id => post(`/orders/${encodeURIComponent(id)}/declare-payment`, { paymentDeclared: true }),
     shop: () => request('/shop'),

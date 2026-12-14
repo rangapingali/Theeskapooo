@@ -39,7 +39,8 @@ test('mobile tickets bind printer, payment, operator and single redemption witho
  await assert.rejects(api.manifest({...oldClient,get:headers(issued.ticket)},{}),/Device unavailable/);
  await api.cancel(req,{json:()=>{}});
  await pair('android');
- await issue();const old=issued.ticket;await api.issue(req,{json:v=>issued=v});
+ await issue();const old=issued.ticket;await assert.rejects(issue(),/already exists/);
+ await api.cancel(req,{json:()=>{}});await issue();
  await assert.rejects(api.manifest({body:{id,index:0},get:()=> 'Bearer '+old},{}),/expired/);
  const redeem={body:{id,index:0},get:headers(issued.ticket)};let manifest;
  await api.manifest(redeem,{json:v=>manifest=v});assert.equal(manifest.printer,'kyocera-new');
@@ -52,17 +53,33 @@ test('mobile tickets bind printer, payment, operator and single redemption witho
  await assert.rejects(api.issue(req,{json:()=>{}}),/already exists/);
  await assert.rejects(api.cancel(req,{}),/withdraw/);
  await pair('windows');
+ req.body.printer='system';req.body.automatic=true;
  order.files[0].sha256='0'.repeat(64);
  order.files.push(order.files[0]);req.params.index=1;
  await issue();assert.equal(issued.ticket,undefined);
  let job;
  await api.next({get:()=>paired.secret},{json:v=>job=v.job});
  assert.equal(job.index,1);
- await api.manifest({get:headers(job.ticket),body:job},{json:v=>assert.equal(v.printedSides,1)});
+ await api.next({get:()=>paired.secret},{json:v=>assert.equal(v.job,null)});
+ await api.manifest({get:headers(job.ticket),body:job},{json:v=>{assert.equal(v.printedSides,1);assert.ok(v.automatic);}});
  await assert.rejects(api.redeem({get:headers(job.ticket),body:job},response),/integrity/);
  order.files[1].settings.copies=2;
  await assert.rejects(api.redeem({get:headers(job.ticket),body:job},response),/changed/);
  order.files[1].settings.copies=1;
  records.get('mobilePrintJobs/'+id+'-1').expires=1;
  await assert.rejects(api.redeem({get:headers(job.ticket),body:job},response),/expired/);
+ await issue();
+ await api.cancel(req,{json:()=>{}});
+ await api.next({get:()=>paired.secret},{json:v=>assert.equal(v.job,null)});
+ await scope.run({profile:{id:'alpha',status:'active',ownerUid:'external',ownerEmail:'owner@example.test'}},async()=>{
+   req.student={uid:'external',email:'owner@example.test',email_verified:true};
+   await assert.rejects(issue(),/Device unavailable/);
+   await pair('android');
+   await issue();
+   const local={get:headers(issued.ticket),body:{id,index:1}};
+   await api.manifest(local,{json:v=>assert.ok(v.automatic)});
+   await scope.run({profile:{id:'alpha',status:'active',ownerUid:'replacement'}},async()=>{
+     await assert.rejects(api.manifest(local,{}),/owner has changed/);
+   });
+ });
 });

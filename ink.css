@@ -456,3 +456,12 @@ body.dashboard .nav-item #order-count:not([hidden]){color:var(--ink);background:
 .device-setup button:not(.primary-action),.device-actions button:not(.primary-action){border:1px solid #b5c3dc;color:#204286;background:white;}
 .device-setup #paired-list button{color:#a62035;}
 .device-actions button:disabled{opacity:.65;cursor:default;}
+
+.device-setup [hidden],.shop-dashboard .print-action [hidden]{display:none!important}
+.device-setup .device-list{margin-top:.9rem}.device-setup select{min-height:46px;background:white;border-radius:10px;border:1px solid #b5c3dc;padding:8px;font:inherit;max-width:100%}
+.device-setup #connect-phone,.device-setup #destination-label{margin-top:12px}
+.shop-dashboard .print-action{display:grid;grid-template-columns:minmax(130px,auto) minmax(0,1fr);gap:12px;align-items:center;padding-top:12px;border-top:1px solid #d1dcee}
+.shop-dashboard .print-action button{margin:0;text-decoration:none;font-weight:700;min-height:50px}
+.shop-dashboard .print-action output{font-size:15px;color:#344562;line-height:1.45;overflow-wrap:anywhere}
+.shop-dashboard .print-action button.quiet{font-size:15px;color:#8b2336;grid-column:1/-1}
+@media(max-width:580px){.shop-dashboard .print-action{grid-template-columns:minmax(0,1fr);text-align:center;gap:8px}}

@@ -1,25 +1,15 @@
-# THEESKAPOOO shop printing pilot
+# THEESKAPOOO shop printing pilot 0.4
 
-## Before using real orders
+Start with the [short setup guide](NEXT_PRINTING_STEPS.md). Replace older builds before using the new desk. The APK opens the HTTPS shop sign-in page on theeskapooo.onrender.com. It only accepts print requests on the order desk after a tap. Pairing binds one phone to the current operator and shop. Use **Print from → Manage devices → Revoke** before changing accounts or retiring a device. This prevents new downloads, but cannot recall an already released file.
 
-Deploy the updated Node server and web assets together over HTTPS. Both native clients are built for https://theeskapooo.onrender.com and use the existing account and shop registry. An older server cannot pair these clients. Update any older Android helper before testing. The regular order desk and manufacturer app sharing still work independently of pairing. Never open a printer port to the internet.
+## One Print button
 
-1. Sign in to the correct shop. On **Order desk → Print devices**, enter a recognizable device name and choose **Get pairing code**.
-2. Enter the displayed shop ID and one-use code in the helper or bridge within three minutes. A new code replaces the previous code for that operator. Choose **Refresh devices** on the desk and compare the eight-character device ID with the helper. Revoke any unfamiliar device.
-3. Use a synthetic order first. Open a paid order, review the file and choose **Print with a paired device**. Choose the phone or PC. Confirm the customer's presence for a counter payment. Check actual funds independently for self-declared payments. A checkbox does not establish receipt.
-4. Follow the destination instructions below. **Check status** reports the last known software step. Inspect all sheets before marking ready. Use the existing handover process only after collection.
-5. Before retiring, replacing or re-pairing a device, choose **Revoke** for the old device on the desk. This also works during storage outages if the account and order database are available. Remove local app data on a retired device. Revocation cannot recall a file already released to a print service.
+- **Android** — Link the phone from the order desk. Test a printer after linking. The phone discovers local secure IPPS services on private IPv4 addresses, ports 631 and 443. A test sheet, trusted matching TLS certificate, pinned printer identity, direct A4 PDF, colour and side support and successful Validate-Job are required for direct printing. A new pairing clears previous printer choices. If the printer changes, repeat setup.
+- **Android fallback** — Android printing uses the installed print services. Confirm the destination and settings. To use a manufacturer app instead, choose **Find through Android printing → Printer app** during setup. Choose only a trusted PDF receiver. It may keep a copy. A failed direct submission never triggers a second automatic send.
+- **Windows** — [Select an approved driver once per session](bridge/README.md). Choose that PC under **Print from** on the phone or in the browser. The running bridge checks for one assignment every five seconds for up to eight hours. It pauses on errors. Withdraw a waiting job before restarting if unsure.
+- **Browser only** — Print opens the prepared PDF in a viewer or prepares a share on mobile. Tap the same button again to choose a trusted app when prompted. Use the browser for manual jobs outside the native workflow.
 
-## Destinations
-
-| Destination | What staff do | What is checked |
-| --- | --- | --- |
-| Android Print | From the paired phone tap **Print with Android helper → Open helper & review → Android Print / Mopria → Print**. Confirm in Android. | Android offers enabled print services and their printers. Check A4, colour, orientation and duplex again in preview. Drivers can change the defaults. |
-| Direct IPPS | In the helper use **Find secure printers nearby** or enter an approved IPPS address. **Test and register printer** reads capabilities without printing. Select the saved address when reviewing a job and confirm. | The helper requires a trusted certificate matching the private IPv4 address on port 631 or 443, an accepting printer, A4, PDF, requested sides and colour, and successful strict Validate-Job. No redirects or plain HTTP printer submissions. |
-| Manufacturer app | Use **Prepare for …** in the browser and choose the trusted app, or choose **Share with a trusted printer app** in the helper. Select the physical printer and confirm there. | The receiving app decides whether it can open a PDF and may retain it. If it cannot open a streamed file, try Android Print. |
-| Windows USB or network | Select **Send to Windows bridge**. On that PC press Enter, match the order and file, select the approved queue by number, and type PRINT or PRINT LARGE. | The bridge lists installed Windows queues with IPP drivers first. It checks A4, colour and requested duplex and screens out offline, retained-job and common file-output queues. Staff must verify the driver, physical destination, availability and privacy settings. |
-
-The prepared PDF incorporates range, layout (1, 2 or 4 per side), orientation, copies, collation and blank backs between duplex sets. In every receiving app use **A4, 1 copy, all pages and one page per side**. Verify the physical colour and binding direction. The desk's model suggestion is advisory. The operating system, helper or vendor app makes the final selection. For Wi-Fi Direct, use the supported Android service or manufacturer app. Maintain internet connectivity for order authorisation. If connecting to a printer drops internet, load the Android dialog or handoff while online first and verify that the service can switch networks.
+The prepared PDF incorporates range, layout, orientation, copies, collation and blank backs between duplex sets. In the receiving app use **A4, 1 copy, all pages and one page per side**. Match colour and binding. For Wi-Fi Direct use a supported service and maintain internet connectivity for order authorisation. Verify actual funds independently for self-declared payments. A checkbox is not bank confirmation.
 
 ## Control and privacy
 

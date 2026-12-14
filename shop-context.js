@@ -30,8 +30,6 @@ window.ShopContext=(()=>{
   if(guide){
     guide.querySelector('label')?.remove();
     guide.querySelectorAll(':scope > p').forEach(n=>{
-      if(n.textContent.startsWith('Use Prepare for KYOCERA'))n.textContent='Choose Prepare for your printer app, then choose your normal printing app from the phone share menu. If sharing is unavailable, download the prepared PDF and open it in that app. Select the printer there.';
-      if(n.textContent.startsWith('Prepared PDF applies'))n.textContent='The prepared PDF applies ordered pages, copies, copy order, orientation and layout. Choose the correct B&W or colour printer in your printing app.';
       n.textContent=n.textContent.replace(/student/g,'customer');
     });
   }

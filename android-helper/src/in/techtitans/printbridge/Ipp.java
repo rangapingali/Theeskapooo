@@ -14,7 +14,7 @@ public final class Ipp {
     public static Attribute text(int tag,String name,String value){return new Attribute(tag,name,value.getBytes(StandardCharsets.UTF_8));}
     public static Attribute integer(int tag,String name,int value){return new Attribute(tag,name,new byte[]{(byte)(value>>24),(byte)(value>>16),(byte)(value>>8),(byte)value});}
     public static final class Reply {
-        public int status; public final Map<String,List<byte[]>> values=new HashMap<>();
+        public String pin; public int status; public final Map<String,List<byte[]>> values=new HashMap<>();
         public boolean has(String name,String expected){for(byte[] b:values.getOrDefault(name,Collections.emptyList()))if(new String(b,StandardCharsets.UTF_8).equals(expected))return true;return false;}
         public String summary(String name){StringBuilder result=new StringBuilder();for(byte[] b:values.getOrDefault(name,Collections.emptyList())){if(result.length()>1000)break;if(result.length()>0)result.append(", ");result.append(new String(b,StandardCharsets.UTF_8));}return result.length()==0?"not advertised":result.toString();}
         public int number(String name){List<byte[]> v=values.get(name);if(v==null||v.isEmpty()||v.get(0).length!=4)return -1;byte[] b=v.get(0);return ((b[0]&255)<<24)|((b[1]&255)<<16)|((b[2]&255)<<8)|(b[3]&255);}
@@ -58,13 +58,27 @@ public final class Ipp {
         }catch(Exception e){return base+" Destination is not an allowed printer endpoint. Check IPP settings in the printer administration page.";}
     }
     public static Reply request(URI uri,int operation,List<Attribute> attributes,byte[] pdf,int jobId)throws IOException{
+        return request(uri,operation,attributes,pdf,jobId,null);
+    }
+    public static Reply request(URI uri,int operation,List<Attribute> attributes,byte[] pdf,int jobId,String expectedPin)throws IOException{
+        if(operation==2&&(expectedPin==null||pdf==null))throw new IOException("Test the printer before submission.");
         if(!uri.getScheme().equals("ipps") && !("127.0.0.1".equals(uri.getHost()) && operation==4 && pdf==null))throw new IOException("Direct printing requires IPPS. Choose Android Print for other devices.");
         if(uri.getScheme().equals("ipps"))endpoint(uri.toString());
         int requestId=new java.security.SecureRandom().nextInt(Integer.MAX_VALUE-1)+1;
         byte[] prefix=encode(operation,requestId,uri.toString(),attributes,jobId);
         URL url=new URL(uri.getScheme().equals("ipps")?"https":"http",uri.getHost(),uri.getPort()==-1?631:uri.getPort(),uri.getRawPath());
         HttpURLConnection connection=(HttpURLConnection)url.openConnection(Proxy.NO_PROXY);connection.setConnectTimeout(10000);connection.setReadTimeout(operation==2?120000:15000);connection.setInstanceFollowRedirects(false);connection.setRequestMethod("POST");connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/ipp");connection.setFixedLengthStreamingMode(prefix.length+(pdf==null?0:pdf.length));
-        try{try(OutputStream out=connection.getOutputStream()){out.write(prefix);if(pdf!=null)out.write(pdf);}int code=connection.getResponseCode();if(code>=300&&code<400)throw new IOException(redirectMessage(uri,code,connection.getHeaderField("Location")));if(code!=200)throw new IOException("Printer HTTP "+code+". Check the IPP endpoint and printer access settings.");if(!"application/ipp".equalsIgnoreCase(connection.getContentType()))throw new IOException("This is not an IPP endpoint.");byte[] bytes=read(connection.getInputStream(),1024*1024);return decode(bytes,requestId);}finally{connection.disconnect();}
+        try{
+            String pin=null;
+            if(connection instanceof javax.net.ssl.HttpsURLConnection){
+                connection.connect();
+                try{
+                    java.security.cert.Certificate leaf=((javax.net.ssl.HttpsURLConnection)connection).getServerCertificates()[0];
+                    pin=Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(leaf.getEncoded()));
+                }catch(java.security.GeneralSecurityException e){throw new IOException(e);}
+                if(expectedPin!=null&&!expectedPin.equals(pin))throw new IOException("Printer identity changed.");
+            }
+            try(OutputStream out=connection.getOutputStream()){out.write(prefix);if(pdf!=null)out.write(pdf);}int code=connection.getResponseCode();if(code>=300&&code<400)throw new IOException(redirectMessage(uri,code,connection.getHeaderField("Location")));if(code!=200)throw new IOException("Printer HTTP "+code+". Check the IPP endpoint and printer access settings.");if(!"application/ipp".equalsIgnoreCase(connection.getContentType()))throw new IOException("This is not an IPP endpoint.");byte[] bytes=read(connection.getInputStream(),1024*1024);Reply reply=decode(bytes,requestId);reply.pin=pin;return reply;}finally{connection.disconnect();}
     }
     public static byte[] read(InputStream in,int limit)throws IOException{try(InputStream stream=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n,total=0;while((n=stream.read(b))!=-1){total+=n;if(total>limit)throw new IOException("Response exceeds safe size limit.");out.write(b,0,n);}return out.toByteArray();}}
     public static List<Attribute> settings(String sides,String edge,String orientation,String colour){
@@ -78,10 +92,10 @@ public final class Ipp {
             if(!caps.has(a.name+"-supported",new String(a.value,StandardCharsets.UTF_8)))throw new IOException("Printer does not advertise the requested sides or colour.");
         }
     }
-    public static void validate(URI uri,List<Attribute> attrs)throws IOException{
-        Reply caps=request(uri,11,Collections.emptyList(),null,0);if(caps.status!=0)throw new IOException("Printer capability check failed: "+caps.status);
+    public static void validate(URI uri,List<Attribute> attrs,String pin)throws IOException{
+        Reply caps=request(uri,11,Collections.emptyList(),null,0,pin);if(caps.status!=0)throw new IOException("Printer capability check failed: "+caps.status);
         if(!caps.has("document-format-supported","application/pdf"))throw new IOException("This printer does not advertise direct PDF printing. Use the vendor app; no document was sent.");
         check(caps,attrs);
-        Reply result=request(uri,4,attrs,null,0);if(result.status!=0)throw new IOException("Printer cannot honour every setting (IPP "+result.status+"). No document was sent.");
+        Reply result=request(uri,4,attrs,null,0,pin);if(result.status!=0)throw new IOException("Printer cannot honour every setting (IPP "+result.status+"). No document was sent.");
     }
 }

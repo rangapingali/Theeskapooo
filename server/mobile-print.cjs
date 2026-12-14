@@ -45,6 +45,7 @@ module.exports=function mobilePrint({db,bucket,paymentConfig,env=process.env}) {
   }
   function requireDevice(row,actor){
     if(!row||row.shop!==shop()||row.actor!==actor||row.revoked)throw fail(403,'Device unavailable. Check its shop and pairing.');
+    if(scope.external()&&scope.current().profile.ownerUid!==actor)throw fail(403,'This shop’s owner has changed. Pair again.');
     return row;
   }
   function deviceId(req){
@@ -83,6 +84,7 @@ module.exports=function mobilePrint({db,bucket,paymentConfig,env=process.env}) {
       await db.runTransaction(async tx=>{
         const row=tx.list('printPairings').find(p=>p.shop===shop()&&p.expires>Date.now()&&p.hash===hash(code));
         if(!row)throw fail(403,'Pairing code expired or already used.');
+        if(scope.external()&&row.actor!==scope.current().profile.ownerUid)throw fail(403,'Request a new code from the current shop owner.');
         if(tx.list('printDevices').filter(d=>!d.revoked&&d.actor===row.actor).length>=20)throw fail(409,'Revoke an unused device first.');
         tx.set(db.collection('printPairings').doc(hash(row.actor)),null);
         tx.set(deviceRef(device),{actor:row.actor,shop:shop(),label:row.label,platform,device,createdMs:Date.now()});
@@ -106,7 +108,7 @@ module.exports=function mobilePrint({db,bucket,paymentConfig,env=process.env}) {
     async issue(req,res){
       const actor=operator(req);enabled();
       const {id,index}=req.params,r=refs(id,index),value=random(32);
-      const {device,printer,studentPresent,largeConfirmed}=req.body||{};
+      const {device,printer,studentPresent,largeConfirmed,automatic}=req.body||{};
       const platform=await db.runTransaction(async tx=>{
         const order=(await tx.get(r.order)).data(),previous=(await tx.get(r.job)).data(),info=eligible(order,index,paymentConfig.mode);
         if(order.uid===actor)throw fail(403,'Another operator must print your order.');
@@ -114,25 +116,33 @@ module.exports=function mobilePrint({db,bucket,paymentConfig,env=process.env}) {
         if(info.large&&largeConfirmed!==true)throw fail(409,'Confirm this large print job.');
         const route=target(info.file.settings,printer);
         const row=requireDevice((await tx.get(deviceRef(device))).data(),actor);
-        if(previous&&previous.state!=='cancelled'&&(previous.state!=='issued'||(previous.expires>Date.now()&&(previous.actor!==actor||previous.device!==device))))throw fail(409,'A print request already exists. Check its status before any manual reprint.');
+        if(previous&&previous.state!=='cancelled'&&(previous.state!=='issued'||previous.expires>Date.now()))throw fail(409,'A print request already exists. Check its status before any manual reprint.');
         if(row.platform==='windows'&&tx.list('mobilePrintJobs').some(j=>j.device===device&&j.state==='issued'&&j.expires>Date.now()))throw fail(409,'Finish or cancel the pending job on this PC first.');
-        tx.set(r.job,{id,index:Number(index),device,shop:shop(),collection:paymentConfig.ordersCollection,fileHash:fingerprint(info.file),hash:hash(value),state:'issued',printer:route,actor,expires:Date.now()+180000,createdMs:Date.now()});
+        const expires=Date.now()+180000;
+        if(row.platform==='windows')tx.update(deviceRef(device),{pending:{id,index:Number(index),expires}});
+        tx.set(r.job,{id,index:Number(index),device,shop:shop(),collection:paymentConfig.ordersCollection,fileHash:fingerprint(info.file),hash:hash(value),state:'issued',printer:route,actor,expires,createdMs:Date.now(),automatic:automatic===true&&route==='system'});
         return row.platform;
       });
       res.json({id,index:Number(index),device,shop:shop(),platform,...(platform==='android'?{ticket:value}:{})});
     },
-    // A paired PC asks for one explicitly assigned file. No listening socket or polling.
+    // Idle PCs read only their device record. Recheck the assignment atomically before dispatch.
     async next(req,res){
       enabled();
       const device=deviceId(req),ref=deviceRef(device),ticket=random(32);
+      const current=(await ref.get()).data();
+      if(current?.platform!=='windows')throw fail(403,'Use a paired Windows device.');
+      requireDevice(current,current.actor);
+      if(!current.pending||current.pending.expires<=Date.now())return res.json({job:null});
       const job=await db.runTransaction(async tx=>{
         const row=(await tx.get(ref)).data();
         if(row?.platform!=='windows')throw fail(403,'Use a paired Windows device.');
         requireDevice(row,row.actor);
-        const match=tx.list('mobilePrintJobs').find(j=>j.device===device&&j.shop===shop()&&j.actor===row.actor&&j.collection===paymentConfig.ordersCollection&&j.state==='issued'&&j.expires>Date.now());
-        if(!match)return null;
-        const {id,index}=match;
-        tx.update(refs(id,index).job,{hash:hash(ticket)});
+        if(!row.pending)return null;
+        const {id,index}=row.pending,r=refs(id,index);
+        const match=(await tx.get(r.job)).data();
+        if(!match||match.device!==device||match.shop!==shop()||match.actor!==row.actor||match.collection!==paymentConfig.ordersCollection||match.state!=='issued'||match.expires<=Date.now()||match.dispatched)return null;
+        tx.update(r.job,{hash:hash(ticket),dispatched:true});
+        tx.update(ref,{pending:null});
         return {id,index,ticket};
       });
       res.json({job});
@@ -140,20 +150,23 @@ module.exports=function mobilePrint({db,bucket,paymentConfig,env=process.env}) {
     async status(req,res){
       operator(req);
       const job=(await refs(req.params.id,req.params.index).job.get()).data();
-      res.json({state:!job?'none':job.state==='issued'&&job.expires<=Date.now()?'expired':job.state});
+      res.json({state:!job||job.shop!==shop()?'none':job.state==='issued'&&job.expires<=Date.now()?'expired':
+        job.state==='claimed'&&job.expires<=Date.now()?'uncertain':job.state});
     },
     async cancel(req,res){
       const actor=operator(req),r=refs(req.params.id,req.params.index);
       await db.runTransaction(async tx=>{
         const job=(await tx.get(r.job)).data();
-        if(!job||job.actor!==actor||job.state!=='issued')throw fail(409,'Cannot withdraw. Check the device print queue.');
+        if(!job||job.shop!==shop()||job.actor!==actor||job.state!=='issued')throw fail(409,'Cannot withdraw. Check the device print queue.');
+        const ref=deviceRef(job.device),row=(await tx.get(ref)).data();
+        if(row?.pending?.id===job.id&&row.pending.index===job.index)tx.update(ref,{pending:null});
         tx.update(r.job,{state:'cancelled',expires:0});
       });
       res.json({state:'cancelled'});
     },
     async manifest(req,res){
       const {record,file,large,printedSides}=await authorized(req),s=file.settings;
-      res.json({printer:record.printer,settings:{size:'A4',colour:s.colour,sides:s.sides,orientation:s.orientation,duplexEdge:s.duplexEdge||'left-right'},printedSides,large});
+      res.json({automatic:record.automatic===true,printer:record.printer,settings:{size:'A4',colour:s.colour,sides:s.sides,orientation:s.orientation,duplexEdge:s.duplexEdge||'left-right'},printedSides,large});
     },
     async redeem(req,res){
       const {file}=await authorized(req);
