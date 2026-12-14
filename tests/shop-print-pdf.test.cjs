@@ -20,26 +20,36 @@ test('prepared PDFs apply ranges, copies, layouts and sheet boundaries without c
  await assert.rejects(prepare(bytes,'notes.pdf',{...s,pages:4}),/count changed/);
  await assert.rejects(prepare(bytes,'notes.pdf',{...s,copies:500,range:''}),/limit/);
  const form=await PDFDocument.load(bytes);form.getForm().createTextField('name').addToPage(form.getPage(0));
- await assert.rejects(prepare(Buffer.from(await form.save()),'notes.pdf',s),/flatten/);
+ const flattened=await PDFDocument.load(await prepare(Buffer.from(await form.save()),'notes.pdf',s));
+ assert.equal(flattened.getForm().getFields().length,0);
+ assert.equal(flattened.getPage(0).node.Annots()?.size()||0,0);
  assert.throws(()=>estimate({...defaults,collate:'invalid'}),/copy order/);
  assert.throws(()=>estimate({...defaults,duplexEdge:'invalid'}),/binding edge/);
  const blank=await PDFDocument.create();blank.addPage();
  assert.equal((await PDFDocument.load(await prepare(Buffer.from(await blank.save()),'blank.pdf',defaults))).getPageCount(),1);
 });
 
-test('nonprinting link targets are safe to omit, but selected printable marks must be preserved',async()=>{
+test('nonprinting link targets are omitted and visible annotation appearances are flattened',async()=>{
  const input=await PDFDocument.load(await sample());
  const link=input.context.obj({Type:'Annot',Subtype:'Link',Border:[0,0,0],Rect:[0,0,100,100]});
  input.getPage(0).node.addAnnot(input.context.register(link));
- input.getPage(1).node.addAnnot(input.context.register(input.context.obj({Type:'Annot',Subtype:'Stamp'})));
+ const appearance=input.context.register(input.context.stream(Buffer.from('0 0 1 rg 20 20 50 50 re f'),{
+  Type:'XObject',Subtype:'Form',BBox:[0,0,50,50],Resources:{}
+ }));
+ const stamp=input.context.obj({
+  Type:'Annot',Subtype:'Stamp',Rect:[20,20,70,70],AP:{N:appearance}
+ });
+ input.getPage(1).node.addAnnot(input.context.register(stamp));
  const run=async range=>prepare(Buffer.from(await input.save()),'links.pdf',{...defaults,pages:5,range});
  const output=await PDFDocument.load(await run('1'));
  assert.equal(output.getPageCount(),1);assert.ok(output.getPage(0).node.Contents());
  assert.equal(output.getPage(0).node.Annots()?.size()||0,0);
- await assert.rejects(run('1-2'),/Page 2.*flatten/);
+ const both=await PDFDocument.load(await run('1-2'));
+ assert.equal(both.getPageCount(),2);assert.equal(both.getPage(1).node.Annots()?.size()||0,0);
+ assert.ok(both.getPage(1).node.Contents());
  for(const [key,value] of [['F',4],['AP',{}],['BS',{W:2}],['Border',[0,0,1]]]){
   link.set(PDFName.of(key),input.context.obj(value));
-  await assert.rejects(run('1'),/Page 1.*flatten/);
+  await assert.rejects(run('1'),/cannot be flattened/);
   link.delete(PDFName.of(key));
  }
 });

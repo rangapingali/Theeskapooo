@@ -1,4 +1,7 @@
-const { PDFDocument, PDFArray, PDFDict, PDFName, PDFNumber, degrees } = require('pdf-lib');
+const {
+  PDFDocument, PDFArray, PDFDict, PDFName, PDFNumber, PDFRef, PDFStream, degrees,
+  pushGraphicsState, translate, scale, drawObject, popGraphicsState
+} = require('pdf-lib');
 const core = require('../print-core.js');
 const fail = message => Object.assign(Error(message), { httpStatus: 422 });
 
@@ -14,6 +17,56 @@ function invisibleLink(annotation) {
   const width = style instanceof PDFDict ? style.lookup(PDFName.of('W')) :
     !style && border instanceof PDFArray && border.size() >= 3 ? border.lookup(2) : null;
   return width instanceof PDFNumber && width.asNumber() === 0;
+}
+
+function numberArray(array) {
+  if (!(array instanceof PDFArray) || array.size() < 4) return null;
+  const values = [0, 1, 2, 3].map(index => array.lookup(index));
+  return values.every(value => value instanceof PDFNumber) ? values.map(value => value.asNumber()) : null;
+}
+
+function normalAppearance(annotation) {
+  const appearances = annotation.lookup(PDFName.of('AP'));
+  if (!(appearances instanceof PDFDict)) return null;
+  const normalRef = appearances.get(PDFName.of('N'));
+  const normal = appearances.lookup(PDFName.of('N'));
+  if (normal instanceof PDFStream) return { appearance: normal, ref: normalRef };
+  if (!(normal instanceof PDFDict)) return null;
+  const state = annotation.lookup(PDFName.of('AS'));
+  if (state instanceof PDFName) {
+    const selected = normal.lookup(state);
+    if (selected instanceof PDFStream) return { appearance: selected, ref: normal.get(state) };
+  }
+  const entry = normal.entries().find(([key]) => normal.lookup(key) instanceof PDFStream);
+  if (!entry) return null;
+  const [key, ref] = entry;
+  return { appearance: normal.lookup(key), ref };
+}
+
+function flattenAnnotation(page, annotation) {
+  const rect = numberArray(annotation.lookup(PDFName.of('Rect')));
+  const normal = normalAppearance(annotation);
+  if (!rect || !normal) throw fail('This PDF has an annotation that cannot be flattened safely.');
+  const { appearance, ref } = normal;
+  const bbox = numberArray(appearance.dict.lookup(PDFName.of('BBox')));
+  if (!bbox) throw fail('This PDF has an annotation that cannot be flattened safely.');
+  const [x1, y1, x2, y2] = bbox;
+  const width = rect[2] - rect[0], height = rect[3] - rect[1];
+  const appearanceWidth = x2 - x1, appearanceHeight = y2 - y1;
+  if (![width, height, appearanceWidth, appearanceHeight].every(Number.isFinite) ||
+      width <= 0 || height <= 0 || appearanceWidth <= 0 || appearanceHeight <= 0) {
+    throw fail('This PDF has an annotation that cannot be flattened safely.');
+  }
+  const appearanceRef = ref instanceof PDFRef ? ref : appearance.dict.context.register(appearance);
+  const name = page.node.newXObject('FlatAnnot', appearanceRef);
+  page.pushOperators(
+    pushGraphicsState(),
+    translate(rect[0], rect[1]),
+    scale(width / appearanceWidth, height / appearanceHeight),
+    translate(-x1, -y1),
+    drawObject(name),
+    popGraphicsState()
+  );
 }
 
 function selected(range, total) {
@@ -71,14 +124,15 @@ async function prepare(bytes, name, settings) {
     let input;
     try { input = await PDFDocument.load(bytes); } catch { throw fail('This PDF cannot be prepared safely.'); }
     if (input.getPageCount() !== s.pages) throw fail('The document page count changed.');
+    try { input.getForm().flatten(); } catch { throw fail('This PDF cannot be prepared safely.'); }
     for (const index of selected(s.range, s.pages)) {
       const page = input.getPage(index);
       const annotations = page.node.Annots();
       for (let i = 0; i < (annotations?.size() || 0); i++) {
-        if (!invisibleLink(annotations.lookup(i))) {
-          throw fail('Page ' + (index+1) + ' has form fields or annotations. Ask the customer for a flattened PDF so nothing is lost.');
-        }
+        const annotation = annotations.lookup(i);
+        if (annotation && !invisibleLink(annotation)) flattenAnnotation(page, annotation);
       }
+      page.node.delete(PDFName.of('Annots'));
       sources.push({ asset: page.node.Contents() ? await out.embedPage(page) : null, rotation: -page.getRotation().angle });
     }
   }
