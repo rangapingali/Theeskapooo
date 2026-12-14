@@ -1,6 +1,20 @@
-const { PDFDocument, degrees } = require('pdf-lib');
+const { PDFDocument, PDFArray, PDFDict, PDFName, PDFNumber, degrees } = require('pdf-lib');
 const core = require('../print-core.js');
-const fail = message => Object.assign(Error(message + ' Download the original to print it manually.'), { httpStatus: 422 });
+const fail = message => Object.assign(Error(message), { httpStatus: 422 });
+
+// Text and images underneath invisible hyperlink targets are already on the page.
+// Never copy interactive actions, and never discard a potentially visible mark.
+function invisibleLink(annotation) {
+  if (!(annotation instanceof PDFDict)) return false;
+  const read = key => annotation.lookup(PDFName.of(key));
+  if (read('Subtype') !== PDFName.of('Link') || read('AP')) return false;
+  const flags = read('F');
+  if (flags && (!(flags instanceof PDFNumber) || (flags.asNumber() & 4))) return false;
+  const style = read('BS'), border = read('Border');
+  const width = style instanceof PDFDict ? style.lookup(PDFName.of('W')) :
+    !style && border instanceof PDFArray && border.size() >= 3 ? border.lookup(2) : null;
+  return width instanceof PDFNumber && width.asNumber() === 0;
+}
 
 function selected(range, total) {
   core.pageCount(range, total);
@@ -57,10 +71,14 @@ async function prepare(bytes, name, settings) {
     let input;
     try { input = await PDFDocument.load(bytes); } catch { throw fail('This PDF cannot be prepared safely.'); }
     if (input.getPageCount() !== s.pages) throw fail('The document page count changed.');
-    // Embedding loses annotations, so do not silently omit form fields, comments or stamps.
-    if (input.getPages().some(page => (page.node.Annots()?.size() || 0) > 0)) throw fail('This PDF has annotations or form fields; flatten it first.');
     for (const index of selected(s.range, s.pages)) {
       const page = input.getPage(index);
+      const annotations = page.node.Annots();
+      for (let i = 0; i < (annotations?.size() || 0); i++) {
+        if (!invisibleLink(annotations.lookup(i))) {
+          throw fail('Page ' + (index+1) + ' has form fields or annotations. Ask the customer for a flattened PDF so nothing is lost.');
+        }
+      }
       sources.push({ asset: page.node.Contents() ? await out.embedPage(page) : null, rotation: -page.getRotation().angle });
     }
   }

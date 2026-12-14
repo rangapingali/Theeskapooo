@@ -465,3 +465,13 @@ body.dashboard .nav-item #order-count:not([hidden]){color:var(--ink);background:
 .shop-dashboard .print-action output{font-size:15px;color:#344562;line-height:1.45;overflow-wrap:anywhere}
 .shop-dashboard .print-action button.quiet{font-size:15px;color:#8b2336;grid-column:1/-1}
 @media(max-width:580px){.shop-dashboard .print-action{grid-template-columns:minmax(0,1fr);text-align:center;gap:8px}}
+
+body.shop-dashboard #print-preview{width:min(1060px,96vw);padding:18px;margin:auto;background:#fff;max-height:95dvh}
+#print-preview header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#print-preview h2{font-size:21px;margin:0;overflow-wrap:anywhere}
+#print-preview [data-settings]{font-size:17px;font-weight:700;color:#203c83;margin:12px 0}
+#print-preview [role=status]{margin:10px 0;font-size:16px;line-height:1.4}
+#print-preview [role=status][data-error]{color:#9c2332;background:#fff1f2;padding:14px;border-radius:10px}
+#print-preview iframe{display:block;border:0;border-radius:10px;width:100%;height:clamp(260px,65dvh,850px)}
+#print-preview a{display:inline-block;margin-top:10px;font-weight:650;color:#2147bb;text-decoration:underline}
+#print-preview [hidden]{display:none!important}

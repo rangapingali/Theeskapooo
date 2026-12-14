@@ -79,13 +79,19 @@ window.OrderService = (() => {
       widget.open();
     });
   }
-  async function documentBlob(orderId, index, printPreview = false, prepared = false) {
+  async function documentBlob(orderId, index, printPreview = false, prepared = false, signal) {
     const user = await window.KitswAuth.current();
     if (!user?.emailVerified) throw Error('Sign in with your operator account first.');
     const response = await fetch(shopUrl('/api/operator/orders/' + encodeURIComponent(orderId) + '/files/' + index + (prepared ? '?prepared=1' : printPreview ? '?printPreview=1' : '')), {
-      headers: { Authorization: 'Bearer ' + await user.getIdToken() }, cache: 'no-store', signal: AbortSignal.timeout(120000)
+      headers: { Authorization: 'Bearer ' + await user.getIdToken() }, cache: 'no-store', signal: signal || AbortSignal.timeout(120000)
     });
-    if (!response.ok) { const data = await response.json().catch(() => null); throw Error(data?.error || 'Document could not be opened. It may have been deleted after collection; refresh the order.'); }
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      if (response.status === 429) throw Error('Too many requests. Wait a minute and try again.');
+      if (response.status === 401) throw Error('Your session expired. Sign in again to print.');
+      if (response.status >= 500 && response.status !== 503) throw Error('The document service is unavailable. Try again shortly.');
+      throw Error(data?.error || 'Document could not be opened. Refresh the order and try again.');
+    }
     return response.blob();
   }
   async function download(orderId, index, name, prepared = false) {
@@ -112,26 +118,21 @@ window.OrderService = (() => {
       return navigator.share({ files: [shared] });
     };
   }
-  async function openForPrint(orderId, index, name) {
+  async function printPreviewPdf(orderId, index, name, signal) {
     const ext = name.split('.').pop().toLowerCase();
     const types = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
     if (!types[ext]) throw Error('Download this format and print it using its usual application.');
-    const tab = window.open('', '_blank');
-    if (!tab) throw Error('Allow pop-ups to open the print preview, or use Download document.');
-    tab.opener = null;
-    tab.document.title = 'Preparing print preview'; tab.document.body.textContent = 'Loading your document…';
-    try {
-      const blob = await documentBlob(orderId, index, ext !== 'pdf', ['pdf','png'].includes(ext));
-      if (tab.closed) return;
-      const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
-      tab.location.replace(url);
-      const timer = setInterval(() => { if (tab.closed) { URL.revokeObjectURL(url); clearInterval(timer); } }, 5000);
-      window.addEventListener('pagehide', () => { URL.revokeObjectURL(url); clearInterval(timer); }, { once: true });
-    } catch (error) { tab.close(); throw error; }
+    const blob = await documentBlob(orderId, index, ext !== 'pdf', ['pdf','png'].includes(ext), signal);
+    // Reject login pages, empty bodies and interrupted transfers before creating a viewer.
+    if (blob.type.split(';')[0] !== 'application/pdf' || await blob.slice(0,5).text() !== '%PDF-' ||
+        !(await blob.slice(-1024).text()).trimEnd().endsWith('%%EOF')) {
+      throw Error('The prepared PDF is incomplete or invalid. Try again.');
+    }
+    return blob;
   }
   const post = (path, body) => request(path, { method: 'POST', body: JSON.stringify(body) });
   return {
-    configuration, upload, pay, download, openForPrint, preparePrintShare,
+    configuration, upload, pay, download, printPreviewPdf, preparePrintShare,
     printDevices: () => request('/operator/print-devices'),
     pairDevice: label => post('/operator/print-devices/pairing',{label}),
     revokeDevice: device => post('/operator/print-devices/'+encodeURIComponent(device)+'/revoke',{}),

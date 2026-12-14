@@ -27,6 +27,23 @@ test('prepared PDFs apply ranges, copies, layouts and sheet boundaries without c
  assert.equal((await PDFDocument.load(await prepare(Buffer.from(await blank.save()),'blank.pdf',defaults))).getPageCount(),1);
 });
 
+test('nonprinting link targets are safe to omit, but selected printable marks must be preserved',async()=>{
+ const input=await PDFDocument.load(await sample());
+ const link=input.context.obj({Type:'Annot',Subtype:'Link',Border:[0,0,0],Rect:[0,0,100,100]});
+ input.getPage(0).node.addAnnot(input.context.register(link));
+ input.getPage(1).node.addAnnot(input.context.register(input.context.obj({Type:'Annot',Subtype:'Stamp'})));
+ const run=async range=>prepare(Buffer.from(await input.save()),'links.pdf',{...defaults,pages:5,range});
+ const output=await PDFDocument.load(await run('1'));
+ assert.equal(output.getPageCount(),1);assert.ok(output.getPage(0).node.Contents());
+ assert.equal(output.getPage(0).node.Annots()?.size()||0,0);
+ await assert.rejects(run('1-2'),/Page 2.*flatten/);
+ for(const [key,value] of [['F',4],['AP',{}],['BS',{W:2}],['Border',[0,0,1]]]){
+  link.set(PDFName.of(key),input.context.obj(value));
+  await assert.rejects(run('1'),/Page 1.*flatten/);
+  link.delete(PDFName.of(key));
+ }
+});
+
 test('PNG copies are packed exactly as priced, within a single A4 sheet for four-up',async()=>{
  const image=await require('sharp')({create:{width:50,height:1000,channels:3,background:'red'}}).png().toBuffer();
  const s={...defaults,copies:4,layout:4};

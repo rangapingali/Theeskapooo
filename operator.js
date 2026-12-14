@@ -108,6 +108,63 @@
     uncertain:'Unconfirmed. Check the printer queue before any reprint.',
     cancelled:'Request withdrawn.',expired:'Request expired before download.'
   };
+  // Keep the preview outside the order list so polling can't destroy it.
+  // Print only the prepared PDF via its viewer, never the dashboard HTML.
+  async function showPrintPreview(order,index){
+    const dialog=$('#print-preview');
+    if(dialog.open)return;
+    const file=order.files[index],s=file.settings;
+    const status=dialog.querySelector('[role=status]'),viewer=dialog.querySelector('[data-viewer]');
+    const save=dialog.querySelector('[data-save]');
+    const longEdge=(s.orientation!=='landscape')===(s.duplexEdge!=='top-bottom');
+    const sides=s.sides==='double'?'Double-sided, flip on '+(longEdge?'long':'short')+' edge':'Single-sided';
+    dialog.querySelector('h2').textContent='Print preview · #'+order.id.slice(0,8).toUpperCase()+' · File '+(index+1);
+    dialog.querySelector('[data-settings]').textContent=[s.colour==='colour'?'Colour':'Black & white',sides,'A4','1 copy','All pages'].join(' · ');
+    const controller=new AbortController();
+    let url,timeout,closed=false;
+    const release=()=>{
+      if(closed)return;
+      closed=true;
+      controller.abort();
+      clearTimeout(timeout);
+      window.removeEventListener('pagehide',close);
+      viewer.replaceChildren();
+      save.hidden=true;
+      save.removeAttribute('href');
+      if(url)URL.revokeObjectURL(url);
+    };
+    function close(){release();dialog.close();}
+    dialog.querySelector('[data-close]').onclick=close;
+    dialog.oncancel=close;
+    dialog.onclose=()=>{if(!dialog.open)release();};
+    dialog.showModal();
+    window.addEventListener('pagehide',close,{once:true});
+    status.textContent='Loading your document…';
+    delete status.dataset.error;
+    timeout=setTimeout(()=>controller.abort(),120000);
+    try{
+      const blob=await api.printPreviewPdf(order.id,index,file.name,controller.signal);
+      if(closed)return;
+      if(controller.signal.aborted)throw Error('Document timed out.');
+      url=URL.createObjectURL(blob);
+      save.href=url;save.hidden=false;
+      if(navigator.pdfViewerEnabled===false){
+        status.textContent='The browser PDF viewer is off. Save the prepared PDF, print it and delete the local copy.';
+        return;
+      }
+      const frame=node('iframe');
+      frame.title='Prepared PDF';
+      frame.src=url;
+      viewer.replaceChildren(frame);
+      status.textContent='Use the printer icon in the PDF below. If blank, save the PDF to print and delete the local copy afterwards.';
+    }catch(error){
+      if(closed)return;
+      status.dataset.error='true';
+      const reason=controller.signal.aborted?'The document took too long to load.':
+        error instanceof TypeError?'Connection interrupted. Check your internet connection.':error.message;
+      status.textContent=reason+' Nothing was sent to the printer.';
+    }finally{clearTimeout(timeout);}
+  }
   function printControl(row,order,index,sideCount){
     const file=order.files[index],s=file.settings,key=order.id+'/'+index;
     if(order.documentsDeleted||!['accepted','printing'].includes(order.status)||order.uid===actor.uid)return;
@@ -187,8 +244,7 @@
             const share=send;send=null;await share();progress='Shared. Check your printer app before reprinting.';
           }
         }else{
-          await api.openForPrint(order.id,index,file.name);
-          progress='Confirm in the PDF viewer. Use A4, 1 copy, all pages and the requested sides.';
+          await showPrintPreview(order,index);
         }
       }catch(error){
         send=null;
