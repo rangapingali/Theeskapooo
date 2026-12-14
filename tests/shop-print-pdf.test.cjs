@@ -33,6 +33,8 @@ test('nonprinting link targets are omitted and visible annotation appearances ar
  const input=await PDFDocument.load(await sample());
  const link=input.context.obj({Type:'Annot',Subtype:'Link',Border:[0,0,0],Rect:[0,0,100,100]});
  input.getPage(0).node.addAnnot(input.context.register(link));
+ const note=input.context.obj({Type:'Annot',Subtype:'Text',Rect:[20,20,40,40],Contents:'note'});
+ input.getPage(0).node.addAnnot(input.context.register(note));
  const appearance=input.context.register(input.context.stream(Buffer.from('0 0 1 rg 20 20 50 50 re f'),{
   Type:'XObject',Subtype:'Form',BBox:[0,0,50,50],Resources:{}
  }));
@@ -43,13 +45,17 @@ test('nonprinting link targets are omitted and visible annotation appearances ar
  const run=async range=>prepare(Buffer.from(await input.save()),'links.pdf',{...defaults,pages:5,range});
  const output=await PDFDocument.load(await run('1'));
  assert.equal(output.getPageCount(),1);assert.ok(output.getPage(0).node.Contents());
- assert.equal(output.getPage(0).node.Annots()?.size()||0,0);
+ assert.equal(output.getPage(0).node.Annots()?.size()||0,1);
+ assert.equal(output.getPage(0).node.Annots().lookup(0).lookup(PDFName.of('Subtype')),PDFName.of('Text'));
+ const nup=await PDFDocument.load(await prepare(Buffer.from(await input.save()),'links.pdf',{...defaults,pages:5,range:'1',layout:2}));
+ assert.equal(nup.getPage(0).node.Annots()?.size()||0,1);
  const both=await PDFDocument.load(await run('1-2'));
  assert.equal(both.getPageCount(),2);assert.equal(both.getPage(1).node.Annots()?.size()||0,0);
  assert.ok(both.getPage(1).node.Contents());
  for(const [key,value] of [['F',4],['AP',{}],['BS',{W:2}],['Border',[0,0,1]]]){
   link.set(PDFName.of(key),input.context.obj(value));
-  await assert.rejects(run('1'),/cannot be flattened/);
+  const preserved=await PDFDocument.load(await run('1'));
+  assert.equal(preserved.getPage(0).node.Annots()?.size()||0,2);
   link.delete(PDFName.of(key));
  }
 });

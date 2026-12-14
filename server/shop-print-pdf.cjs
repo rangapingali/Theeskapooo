@@ -43,9 +43,8 @@ function normalAppearance(annotation) {
   return { appearance: normal.lookup(key), ref };
 }
 
-function flattenAnnotation(page, annotation) {
+function flattenAnnotation(page, annotation, normal) {
   const rect = numberArray(annotation.lookup(PDFName.of('Rect')));
-  const normal = normalAppearance(annotation);
   if (!rect || !normal) throw fail('This PDF has an annotation that cannot be flattened safely.');
   const { appearance, ref } = normal;
   const bbox = numberArray(appearance.dict.lookup(PDFName.of('BBox')));
@@ -67,6 +66,29 @@ function flattenAnnotation(page, annotation) {
     drawObject(name),
     popGraphicsState()
   );
+}
+
+function annotationRect(rect, asset, rotation, scale, options) {
+  const r = rotation * Math.PI / 180, c = Math.cos(r), n = Math.sin(r);
+  const corners = [[0,0],[asset.width,0],[0,asset.height],[asset.width,asset.height]]
+    .map(([x,y]) => [x*c-y*n,x*n+y*c]);
+  const minX = Math.min(...corners.map(point => point[0]));
+  const minY = Math.min(...corners.map(point => point[1]));
+  const points = [[rect[0],rect[1]],[rect[2],rect[1]],[rect[0],rect[3]],[rect[2],rect[3]]]
+    .map(([x,y]) => [x*c-y*n,x*n+y*c])
+    .map(([x,y]) => [options.x+(x-minX)*scale,options.y+(y-minY)*scale]);
+  return [
+    Math.min(...points.map(point => point[0])), Math.min(...points.map(point => point[1])),
+    Math.max(...points.map(point => point[0])), Math.max(...points.map(point => point[1]))
+  ];
+}
+
+function copyAnnotation(page, annotation, asset, rotation, scale, options) {
+  const rect = numberArray(annotation.lookup(PDFName.of('Rect')));
+  if (!rect) return;
+  annotation.delete(PDFName.of('P'));
+  annotation.set(PDFName.of('Rect'), page.doc.context.obj(annotationRect(rect,asset,rotation,scale,options)));
+  page.node.addAnnot(page.doc.context.register(annotation));
 }
 
 function selected(range, total) {
@@ -119,21 +141,32 @@ async function prepare(bytes, name, settings) {
     let asset;
     try { asset = await out.embedPng(bytes); }
     catch { throw fail('PNG conversion failed: the image is damaged or unsupported. Export it as a new PNG and try again.'); }
-    for (let i = 0; i < s.copies; i++) sources.push({ asset, rotation: 0 });
+    for (let i = 0; i < s.copies; i++) sources.push({ asset, rotation: 0, preserved: [] });
   } else {
     let input;
     try { input = await PDFDocument.load(bytes); } catch { throw fail('This PDF cannot be prepared safely.'); }
     if (input.getPageCount() !== s.pages) throw fail('The document page count changed.');
     try { input.getForm().flatten(); } catch { throw fail('This PDF cannot be prepared safely.'); }
-    for (const index of selected(s.range, s.pages)) {
+    const indices = selected(s.range, s.pages);
+    const copiedPages = await out.copyPages(input, indices);
+    for (const [position,index] of indices.entries()) {
       const page = input.getPage(index);
       const annotations = page.node.Annots();
+      const copiedAnnotations = copiedPages[position].node.Annots();
+      const preserved = [];
       for (let i = 0; i < (annotations?.size() || 0); i++) {
         const annotation = annotations.lookup(i);
-        if (annotation && !invisibleLink(annotation)) flattenAnnotation(page, annotation);
+        if (!annotation || invisibleLink(annotation)) continue;
+        const normal = normalAppearance(annotation);
+        if (normal) flattenAnnotation(page, annotation, normal);
+        else if (copiedAnnotations) preserved.push(copiedAnnotations.lookup(i));
       }
       page.node.delete(PDFName.of('Annots'));
-      sources.push({ asset: page.node.Contents() ? await out.embedPage(page) : null, rotation: -page.getRotation().angle });
+      sources.push({
+        asset: page.node.Contents() ? await out.embedPage(page) : null,
+        rotation: -page.getRotation().angle,
+        preserved
+      });
     }
   }
   const count = Math.ceil(sources.length / s.layout);
@@ -145,7 +178,7 @@ async function prepare(bytes, name, settings) {
     const page = out.addPage(dims);
     if (side === null) continue;
     const cw = dims[0] / cols, ch = dims[1] / rows;
-    sources.slice(side * s.layout, (side + 1) * s.layout).forEach(({ asset, rotation }, cell) => {
+    sources.slice(side * s.layout, (side + 1) * s.layout).forEach(({ asset, rotation, preserved }, cell) => {
       if (!asset) return;
       const r = rotation * Math.PI / 180, c = Math.cos(r), n = Math.sin(r);
       const corners = [[0,0],[asset.width,0],[0,asset.height],[asset.width,asset.height]].map(([x,y]) => [x*c-y*n,x*n+y*c]);
@@ -156,6 +189,7 @@ async function prepare(bytes, name, settings) {
       const scale = Math.min((cw - 36) / width, (ch - 36) / height);
       const options = { x: cell % cols * cw + (cw-width*scale)/2-minX*scale, y: dims[1]-(Math.floor(cell/cols)+1)*ch+(ch-height*scale)/2-minY*scale, width: asset.width*scale, height: asset.height*scale, rotate: degrees(rotation) };
       if (image) page.drawImage(asset, options); else page.drawPage(asset, options);
+      for (const annotation of preserved) copyAnnotation(page, annotation, asset, rotation, scale, options);
     });
   }
   // Content/layout is embedded. Device-level duplex/colour must still be selected in the print app.
